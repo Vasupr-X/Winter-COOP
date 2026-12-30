@@ -546,6 +546,8 @@ function Runtime.create(opts)
         densityMode = densityMode,
         act = initialAct,
         peakLiveEnemies = 0,
+        evacLiveEnemies = false,
+        evacStats = nil,
         domainRand = opts.domainRand == true,
         basePhysics = basePhysics,
         orderCadence = tonumber(opts.orderCadence) or 0.2,
@@ -1037,6 +1039,8 @@ function Runtime:reset(opts)
         M.IoR7.damageFilterInstalled = true
     end
     if M.CommonGifts and M.CommonGifts.reset then pcall(M.CommonGifts.reset) end
+    self.evacLiveEnemies = false
+    self.evacStats = nil
 
     -- Reset adapter first (clock -> 10.0, clears units/thinks/projectiles/particles/obstacles/stats, seeds RNG + winter.rng exactly once)
     local nextPhysics = {}
@@ -1531,12 +1535,17 @@ function Runtime:tick(dt)
     return now
 end
 
-function Runtime:startEvacuation()
+function Runtime:startEvacuation(opts)
     local M = self.modules
     if not M.Evacuation then return nil end
+    local cfg = type(opts) == "table" and opts or {}
     local now = GameRules:GetGameTime()
     local center = M.Arena.center or Vector(0, 0, -128)
-    if self.manager and self.manager.cancelReinforcements then
+    local liveMode = (cfg.liveEnemies == true)
+    local w = self.manager and self.manager.world or nil
+    local baseSpawned = ((w and w.primarySpawned) or 0) + ((w and w.summonedSpawned) or 0)
+    local baseDmg = (self.adapter.getStats and (self.adapter.getStats().damageDealt or 0)) or 0
+    if not liveMode and self.manager and self.manager.cancelReinforcements then
         pcall(self.manager.cancelReinforcements, self.manager)
     end
     self.runState.returning = true
@@ -1550,10 +1559,35 @@ function Runtime:startEvacuation()
         runModule = M.Run,
     })
     if not ok then
+        self.evacLiveEnemies = false
+        self.evacStats = nil
+        self.runState.returning = false
         print("[WC][Runtime] Evacuation.start error: " .. tostring(res))
         return nil
     end
+    self.evacLiveEnemies = liveMode
+    self.evacStats = {
+        mode = liveMode and "r8_live" or "legacy",
+        startedAt = now,
+        baseSpawned = baseSpawned,
+        baseDamageDealt = baseDmg,
+        spawnsDuringEvac = 0,
+        damageDealtDuringEvac = 0,
+        combatSteps = 0,
+        liveEnemyTicks = 0,
+        peakLiveEnemies = 0,
+        latchTicks = 0,
+        allyRescueOrders = 0,
+        selfRescueOrders = 0,
+        oldYearDeliveries = 0,
+        allSafeDetached = false,
+        abortedReason = nil,
+    }
     return res
+end
+
+function Runtime:getEvacuationStats()
+    return self.evacStats
 end
 
 function Runtime:tickEvacuation(dt)
@@ -1563,20 +1597,77 @@ function Runtime:tickEvacuation(dt)
     local evac = M.Evacuation
     if not evac then return true, now end
 
+    -- R8-T1 (ACT1-SIM-01): in live-enemy evacuation mode, keep regular combat & spawns active
+    if self.evacLiveEnemies then
+        if M.Combat and M.Combat.tick then
+            pcall(M.Combat.tick, self.team, now)
+        end
+        if self.manager and self.manager:getState() and self.manager:getState().active then
+            self.manager:update(now)
+            self:_syncHeroHazards(now)
+            local shouldOrder = now >= (self.nextOrderAt - 1e-6)
+            if shouldOrder then
+                self.nextOrderAt = now + self.orderCadence
+            end
+            self.manager:stepEnemies(self.team, shouldOrder)
+        else
+            self:_syncHeroHazards(now)
+        end
+        local foes = M.Arena and M.Arena.foes or {}
+        local curLive = 0
+        for i = 1, #foes do
+            local u = foes[i]
+            if u and not u:IsNull() and u:IsAlive() then curLive = curLive + 1 end
+        end
+        if curLive > (self.peakLiveEnemies or 0) then
+            self.peakLiveEnemies = curLive
+        end
+        if self.evacStats then
+            self.evacStats.combatSteps = self.evacStats.combatSteps + 1
+            if curLive > 0 then
+                self.evacStats.liveEnemyTicks = self.evacStats.liveEnemyTicks + 1
+            end
+            if curLive > (self.evacStats.peakLiveEnemies or 0) then
+                self.evacStats.peakLiveEnemies = curLive
+            end
+            local w = self.manager and self.manager.world or nil
+            local curSpawned = ((w and w.primarySpawned) or 0) + ((w and w.summonedSpawned) or 0)
+            self.evacStats.spawnsDuringEvac = math.max(0, curSpawned - (self.evacStats.baseSpawned or 0))
+            local curDmg = (self.adapter.getStats and (self.adapter.getStats().damageDealt or 0)) or 0
+            self.evacStats.damageDealtDuringEvac = math.max(0, curDmg - (self.evacStats.baseDamageDealt or 0))
+        end
+    end
+
     -- Guide alive heroes: self-rescue or peel latched Greevils in 1 hit (wc_evacuation.lua leaves hero attack free!),
-    -- otherwise sprint directly to the active safe room!
-    local rawRoomPos = (evac.state and evac.state.safeRoom and evac.state.safeRoom.pos) or { x = 0, y = -4430, z = 0 }
+    -- otherwise sprint to the active safe room (with density-capped clamped avoidance in R8 live mode).
+    local safeRoom = evac.state and evac.state.safeRoom or nil
+    local rawRoomPos = (safeRoom and safeRoom.pos) or { x = 0, y = -4430, z = 0 }
+    local roomRadius = (safeRoom and safeRoom.radius) or 540
     local roomPos = Vector(rawRoomPos.x or 0, rawRoomPos.y or 0, rawRoomPos.z or 0)
     local greevils = (evac.state and evac.state.greevils) or {}
+    local foes = self.evacLiveEnemies and (M.Arena and M.Arena.foes or {}) or nil
     for pid = 0, 3 do
         local h = self.team and self.team[pid]
         if h and not h:IsNull() and h:IsAlive() then
             local hp = h:GetAbsOrigin()
             local distToRoom = math.sqrt((roomPos.x - hp.x) ^ 2 + (roomPos.y - hp.y) ^ 2)
             local isDragged = h:HasModifier("modifier_wc_greevil_drag")
+            if isDragged and self.evacStats then
+                self.evacStats.latchTicks = self.evacStats.latchTicks + 1
+            end
             local latchedTarget = nil
-            if isDragged or distToRoom > 460 then
-                local peelRange = isDragged and 240 or (h._isRanged and math.max(380, h:Script_GetAttackRange()) or 220)
+            local rescuingAlly = false
+            local canPeel = isDragged or distToRoom > 460 or (self.evacLiveEnemies and h._isRanged)
+            if canPeel then
+                local atkRange = (h.Script_GetAttackRange and h:Script_GetAttackRange()) or (h._isRanged and 450 or 150)
+                local peelRange
+                if isDragged then
+                    peelRange = 240
+                elseif h._isRanged then
+                    peelRange = math.max(380, atkRange)
+                else
+                    peelRange = self.evacLiveEnemies and (atkRange + 80) or 220
+                end
                 local bestD = peelRange
                 for _, rec in ipairs(greevils) do
                     if rec and rec.state == "latched" and rec.unit and not rec.unit:IsNull() and rec.unit:IsAlive() then
@@ -1585,14 +1676,63 @@ function Runtime:tickEvacuation(dt)
                         if d < bestD then
                             bestD = d
                             latchedTarget = rec.unit
+                            rescuingAlly = (rec.latchedHero ~= h)
                         end
                     end
                 end
             end
             if latchedTarget then
+                if self.evacStats then
+                    if rescuingAlly then
+                        self.evacStats.allyRescueOrders = self.evacStats.allyRescueOrders + 1
+                    else
+                        self.evacStats.selfRescueOrders = self.evacStats.selfRescueOrders + 1
+                    end
+                end
                 h:MoveToTargetToAttack(latchedTarget)
             elseif distToRoom > 140 then
-                h:MoveToPosition(roomPos)
+                local moveTarget = roomPos
+                if self.evacLiveEnemies and foes and #foes > 0 then
+                    -- Density-scaled (un-normalized, capped) repulsion from hostile enemies, clamped to walkable nav
+                    local dx, dy = roomPos.x - hp.x, roomPos.y - hp.y
+                    local dlen = math.sqrt(dx * dx + dy * dy)
+                    if dlen > 1 then
+                        dx, dy = dx / dlen, dy / dlen
+                        local rx, ry = 0, 0
+                        for i = 1, #foes do
+                            local u = foes[i]
+                            if u and not u:IsNull() and u:IsAlive()
+                                and (not u.GetTeamNumber or u:GetTeamNumber() == DOTA_TEAM_BADGUYS)
+                                and not u.wcTamed then
+                                local up = u:GetAbsOrigin()
+                                local ex, ey = hp.x - up.x, hp.y - up.y
+                                local ed = math.sqrt(ex * ex + ey * ey)
+                                if ed > 1 and ed < 300 then
+                                    local w = ((300 - ed) / 300) * 0.12
+                                    rx = rx + (ex / ed) * w
+                                    ry = ry + (ey / ed) * w
+                                end
+                            end
+                        end
+                        local rlen = math.sqrt(rx * rx + ry * ry)
+                        if rlen > 0.05 then
+                            local cap = math.min(0.45, rlen)
+                            local nx = dx + (rx / rlen) * cap
+                            local ny = dy + (ry / rlen) * cap
+                            local nlen = math.sqrt(nx * nx + ny * ny)
+                            if nlen > 1e-4 then
+                                local stepDist = math.min(550, distToRoom)
+                                local cand = Vector(hp.x + (nx / nlen) * stepDist, hp.y + (ny / nlen) * stepDist, hp.z or 0)
+                                if self.nav and self.nav.clampWalkable then
+                                    local cx, cy = self.nav:clampWalkable(cand.x, cand.y)
+                                    cand = Vector(cx or cand.x, cy or cand.y, cand.z)
+                                end
+                                moveTarget = cand
+                            end
+                        end
+                    end
+                end
+                h:MoveToPosition(moveTarget)
             else
                 h:Stop()
             end
@@ -1602,18 +1742,21 @@ function Runtime:tickEvacuation(dt)
     if M.OldYear and M.OldYear.tick then
         pcall(M.OldYear.tick, now)
     end
-    -- Process 4s safe-room revives for heroes killed by Old Year during evacuation (matches addon_game_mode.lua:301-318)
+    -- Process 4s revives during evacuation: Old Year deliveries revive at h.deathPlace (safe room),
+    -- while regular-enemy deaths revive on-spot; clear h.deathPlace on respawn to avoid stale teleports.
     if self.runState and self.runState.waiting then
         for pid = 0, 3 do
             local waitAt = self.runState.waiting[pid]
             if waitAt and now >= waitAt then
                 local h = self.team and self.team[pid]
                 if h and not h:IsNull() and not h:IsAlive() then
-                    local dst = h.deathPlace or roomPos
+                    local dst = h.deathPlace or (self.evacLiveEnemies and h:GetAbsOrigin() or roomPos)
+                    h.deathPlace = nil
                     h:RespawnHero(false, false)
                     FindClearSpaceForUnit(h, dst, true)
                     M.Run.up(self.runState, pid)
                 else
+                    if h and not h:IsNull() then h.deathPlace = nil end
                     M.Run.up(self.runState, pid)
                 end
             end
@@ -1621,10 +1764,47 @@ function Runtime:tickEvacuation(dt)
     end
     local okT, allSafe = pcall(evac.tick, self.team, self.runState, M.Run, now)
     if not okT then
+        if self.evacStats then
+            self.evacStats.abortedReason = "evac_tick_error"
+            self.evacStats.finishedAt = now
+        end
+        self.evacLiveEnemies = false
+        self.runState.returning = false
+        pcall(evac.cleanup, "error")
+        if self.manager and self.manager:getState() and self.manager:getState().active then
+            pcall(self.manager.finish, self.manager, "evac_error")
+        end
         print("[WC][Runtime] Evacuation.tick error: " .. tostring(allSafe))
         return true, now
     end
     if allSafe then
+        if self.evacStats then
+            local allDetachedAndInside = true
+            for pid = 0, 3 do
+                local h = self.team and self.team[pid]
+                if h and not h:IsNull() and h:IsAlive() then
+                    local hk = (h.entindex and h:entindex()) or h.id or tostring(h)
+                    local aiLatched = (evac.state and evac.state.ai and evac.state.ai.getLatchedCount and evac.state.ai:getLatchedCount(hk)) or 0
+                    local recLatched = false
+                    for _, rec in ipairs(greevils) do
+                        if rec and rec.state == "latched" and rec.latchedHero == h then
+                            recLatched = true
+                            break
+                        end
+                    end
+                    local hp = h:GetAbsOrigin()
+                    local distR = math.sqrt((roomPos.x - hp.x) ^ 2 + (roomPos.y - hp.y) ^ 2)
+                    if h:HasModifier("modifier_wc_greevil_drag") or aiLatched > 0 or recLatched or distR > (roomRadius + 16) then
+                        allDetachedAndInside = false
+                        break
+                    end
+                end
+            end
+            self.evacStats.allSafeDetached = allDetachedAndInside
+            self.evacStats.oldYearDeliveries = (evac.state and evac.state.deliveries) or 0
+            self.evacStats.finishedAt = now
+        end
+        self.evacLiveEnemies = false
         self.runState.returning = false
         pcall(evac.cleanup, "cleared")
         if self.manager and self.manager:getState() and self.manager:getState().active then
