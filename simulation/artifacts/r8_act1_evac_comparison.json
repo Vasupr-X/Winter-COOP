@@ -1,0 +1,100 @@
+{
+  "schema": "r8_act1_evac_comparison_v1",
+  "vcpu_budget": 1,
+  "pairs": [
+    {
+      "preset": "v1_classic",
+      "seed": 901,
+      "legacy": {
+        "outcome": "VICTORY",
+        "duration_s": 311.8,
+        "hero_deaths": 21,
+        "enemy_kills": 171,
+        "runtime_errors": 0,
+        "wall_s": 44.34
+      },
+      "r8_evac": {
+        "outcome": "VICTORY",
+        "duration_s": 216.2,
+        "hero_deaths": 18,
+        "enemy_kills": 26,
+        "runtime_errors": 0,
+        "orphans_after_rest": 0,
+        "evacuation_count": 3,
+        "evac_peak_live_max": 80,
+        "evac_combat_steps_total": 793,
+        "evac_damage_total": 48038.8,
+        "evac_ability_casts_total": 18,
+        "evac_item_casts_total": 0,
+        "evac_ally_rescues_total": 224,
+        "evac_old_year_deliveries_total": 7,
+        "all_evacs_cleared_detached": true,
+        "wall_s": 43.09,
+        "saved_replay": null
+      }
+    },
+    {
+      "preset": "v2_core",
+      "seed": 902,
+      "legacy": {
+        "outcome": "TIMEOUT",
+        "duration_s": 464.4,
+        "hero_deaths": 23,
+        "enemy_kills": 232,
+        "runtime_errors": 0,
+        "wall_s": 70.32
+      },
+      "r8_evac": {
+        "outcome": "TIMEOUT",
+        "duration_s": 301.4,
+        "hero_deaths": 17,
+        "enemy_kills": 26,
+        "runtime_errors": 0,
+        "orphans_after_rest": 0,
+        "evacuation_count": 3,
+        "evac_peak_live_max": 68,
+        "evac_combat_steps_total": 814,
+        "evac_damage_total": 42680.6,
+        "evac_ability_casts_total": 4,
+        "evac_item_casts_total": 0,
+        "evac_ally_rescues_total": 468,
+        "evac_old_year_deliveries_total": 10,
+        "all_evacs_cleared_detached": true,
+        "wall_s": 55.83,
+        "saved_replay": "demo_r8_act1_v2_core_live_evac.json"
+      }
+    },
+    {
+      "preset": "v4_control_burst",
+      "seed": 903,
+      "legacy": {
+        "outcome": "TIMEOUT",
+        "duration_s": 331.9,
+        "hero_deaths": 17,
+        "enemy_kills": 200,
+        "runtime_errors": 0,
+        "wall_s": 131.89
+      },
+      "r8_evac": {
+        "outcome": "VICTORY",
+        "duration_s": 200.6,
+        "hero_deaths": 13,
+        "enemy_kills": 22,
+        "runtime_errors": 0,
+        "orphans_after_rest": 0,
+        "evacuation_count": 3,
+        "evac_peak_live_max": 67,
+        "evac_combat_steps_total": 672,
+        "evac_damage_total": 26366.4,
+        "evac_ability_casts_total": 18,
+        "evac_item_casts_total": 0,
+        "evac_ally_rescues_total": 547,
+        "evac_old_year_deliveries_total": 11,
+        "all_evacs_cleared_detached": true,
+        "wall_s": 54.13,
+        "saved_replay": null
+      }
+    }
+  ],
+  "total_runtime_errors": 0
+}
