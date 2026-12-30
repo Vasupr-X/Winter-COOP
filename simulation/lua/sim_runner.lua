@@ -565,11 +565,20 @@ local function readBaseSha(root)
 end
 
 local function ensureParentDir(filePath)
-    local norm = filePath:gsub("/", "\\")
-    local dir = norm:match("^(.*)\\[^\\]+$")
-    if dir and #dir > 0 then
-        os.execute('if not exist "' .. dir .. '" mkdir "' .. dir .. '" >nul 2>nul')
+    if not filePath or #filePath == 0 then return end
+    if package.config:sub(1, 1) == "\\" then
+        local norm = filePath:gsub("/", "\\")
+        local dir = norm:match("^(.*)\\[^\\]+$")
+        if dir and #dir > 0 then
+            os.execute('if not exist "' .. dir .. '" mkdir "' .. dir .. '" >nul 2>nul')
+        end
+        return
     end
+    local dir = filePath:match("^(.*)/[^/]+$")
+    if not dir or #dir == 0 then return end
+    local quoted = "'" .. dir:gsub("'", "'\\''") .. "'"
+    local ok, _, code = os.execute("mkdir -p -- " .. quoted)
+    assert(ok == true or ok == 0, "Failed to create parent directory '" .. dir .. "' (exit=" .. tostring(code or ok) .. ")")
 end
 
 local function countAliveForces(runtime)
