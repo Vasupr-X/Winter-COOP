@@ -1425,6 +1425,8 @@ function SimRunner.run(opts)
         return ctx.summary
     end
     local orphansAfterRest = 0
+    local r8Evac = opts.r8Evac == true
+    local evacuationStatsList = {}
     local restEndsAt = 0
     local frozenRestCds = nil
     local reinfCancelled = false
@@ -1637,11 +1639,39 @@ function SimRunner.run(opts)
             if rescued then
                 detachDirectorIfActive()
                 finalizeGreevilBridgeIfActive()
+                if curStage.kind == "evacuation" or runtime.evacLiveEnemies or (runtime.modules.Evacuation and runtime.modules.Evacuation.state and runtime.modules.Evacuation.state.active) then
+                    local evStW = runtime.getEvacuationStats and runtime:getEvacuationStats() or nil
+                    if type(evStW) == "table" and r8Evac then
+                        evacuationStatsList[#evacuationStatsList + 1] = {
+                            stage = stageName,
+                            mode = evStW.mode,
+                            cleared = false,
+                            aborted_reason = "first_wipe_recovery",
+                            combat_steps = evStW.combatSteps or 0,
+                            live_enemy_ticks = evStW.liveEnemyTicks or 0,
+                            peak_live_enemies = evStW.peakLiveEnemies or 0,
+                            spawns_during_evac = evStW.spawnsDuringEvac or 0,
+                            damage_dealt_during_evac = round1(evStW.damageDealtDuringEvac or 0),
+                            latch_ticks = evStW.latchTicks or 0,
+                            self_rescue_orders = evStW.selfRescueOrders or 0,
+                            ally_rescue_orders = evStW.allyRescueOrders or 0,
+                            old_year_deliveries = evStW.oldYearDeliveries or 0,
+                            all_safe_detached = false,
+                        }
+                    end
+                    runtime.evacLiveEnemies = false
+                    runtime.runState.returning = false
+                    if runtime.modules.Evacuation and runtime.modules.Evacuation.cleanup then
+                        pcall(runtime.modules.Evacuation.cleanup, "first_wipe_recovery")
+                    end
+                end
                 emitEvent("warn", "team", "1st full wipe emergency rescue! (0 stars)")
                 if runtime.manager and runtime.manager:getState() and runtime.manager:getState().active then
                     runtime.manager:finish("first_wipe_recovery")
                 end
                 for pid = 0, 3 do
+                    local hW = runtime.team and runtime.team[pid]
+                    if isValid(hW) then hW.deathPlace = nil end
                     respawnHeroOnSpot(runtime, pid, true)
                 end
                 -- Advance past the failed fight with 0 stars (skipping evacuation on wipe rescue -> rest_normal)
@@ -1734,7 +1764,7 @@ function SimRunner.run(opts)
         if curStage.kind == "evacuation" then
             local prevStars = (fightDeaths == 0) and 3 or ((fightDeaths == 1) and 2 or ((fightDeaths <= 3) and 1 or 0))
             accumEconomy(RestEconomy.onFightComplete(runtime, { stars = prevStars, isBoss = false, emitEvent = emitEvent }))
-            runtime:startEvacuation()
+            runtime:startEvacuation(r8Evac and { liveEnemies = true } or nil)
             if greevilBridge and runtime.modules and runtime.modules.Evacuation and runtime.modules.Evacuation.state and runtime.modules.Evacuation.state.ai then
                 local evacHooks = runtime.modules.Evacuation.hooks or {}
                 savedEvacHooks = {
@@ -1936,6 +1966,16 @@ function SimRunner.run(opts)
                 local stageElapsed = elapsed - stageStartedAt
                 if not curStage.isBoss then
                     local encSt = runtime.manager:getState()
+                    local nextIsEvac = (stageIndex < #stagePlan) and (stagePlan[stageIndex + 1].kind == "evacuation")
+                    if r8Evac and nextIsEvac and stageElapsed >= trollsDuration then
+                        if stageName == "trolls" then
+                            trollsHordeMetrics = bridge:getEpisodeMetrics()
+                        end
+                        local stageKills = math.max(0, (runtime.enemyKills or 0) - stageKillsAtStart)
+                        emitEvent("phase", stageName, "R8 live evacuation opened under active enemies & spawns")
+                        enterNextStageAfterFight(stageKills)
+                        return
+                    end
                     if not reinfCancelled and stageElapsed >= trollsDuration then
                         reinfCancelled = true
                         if directorBridge and directorBridge._attached then
@@ -2021,19 +2061,53 @@ function SimRunner.run(opts)
                 local stageElapsed = elapsed - stageStartedAt
                 if evacDone or stageElapsed >= 45.0 then
                     finalizeGreevilBridgeIfActive()
-                    if not evacDone and runtime.modules.Evacuation and runtime.modules.Evacuation.cleanup then
-                        pcall(runtime.modules.Evacuation.cleanup, "timeout")
+                    local evSt = runtime.getEvacuationStats and runtime:getEvacuationStats() or nil
+                    local evAborted = type(evSt) == "table" and evSt.abortedReason or nil
+                    local evClearedClean = (evacDone == true) and (evAborted == nil)
+                    if type(evSt) == "table" and r8Evac then
+                        evacuationStatsList[#evacuationStatsList + 1] = {
+                            stage = stageName,
+                            mode = evSt.mode,
+                            cleared = evClearedClean,
+                            aborted_reason = evAborted or ((not evacDone) and "timeout" or nil),
+                            combat_steps = evSt.combatSteps or 0,
+                            live_enemy_ticks = evSt.liveEnemyTicks or 0,
+                            peak_live_enemies = evSt.peakLiveEnemies or 0,
+                            spawns_during_evac = evSt.spawnsDuringEvac or 0,
+                            damage_dealt_during_evac = round1(evSt.damageDealtDuringEvac or 0),
+                            latch_ticks = evSt.latchTicks or 0,
+                            self_rescue_orders = evSt.selfRescueOrders or 0,
+                            ally_rescue_orders = evSt.allyRescueOrders or 0,
+                            old_year_deliveries = evSt.oldYearDeliveries or 0,
+                            all_safe_detached = (evSt.allSafeDetached == true),
+                        }
+                    end
+                    if not evacDone then
+                        runtime.evacLiveEnemies = false
+                        if runtime.modules.Evacuation and runtime.modules.Evacuation.cleanup then
+                            pcall(runtime.modules.Evacuation.cleanup, "timeout")
+                        end
                         runtime.runState.returning = false
+                        if runtime.manager and runtime.manager:getState() and runtime.manager:getState().active then
+                            pcall(runtime.manager.finish, runtime.manager, "evac_timeout")
+                        end
                     end
                     for pid = 0, 3 do
                         local h = runtime.team and runtime.team[pid]
-                        if isValid(h) and not isAlive(h) and runtime.modules.Run.hearts(runtime.runState, pid) > 0 then
-                            respawnHeroOnSpot(runtime, pid, false)
+                        if isValid(h) then
+                            h.deathPlace = nil
+                            if not isAlive(h) and runtime.modules.Run.hearts(runtime.runState, pid) > 0 then
+                                respawnHeroOnSpot(runtime, pid, false)
+                            end
                         end
                     end
                     local _, remEnemies, remPending = countAliveForces(runtime)
                     orphansAfterRest = remEnemies + remPending
-                    emitEvent("stage", stageName, evacDone and "Evacuation cleared!" or "Evacuation timer elapsed")
+                    if evAborted ~= nil then
+                        emitEvent("warn", stageName, "Evacuation aborted: " .. tostring(evAborted))
+                    else
+                        emitEvent("stage", stageName, evClearedClean and "Evacuation cleared!" or "Evacuation timer elapsed")
+                    end
                     if stageIndex < #stagePlan then
                         stageIndex = stageIndex + 1
                         curStage = stagePlan[stageIndex]
@@ -2218,6 +2292,7 @@ function SimRunner.run(opts)
         orphans_after_rest = orphansAfterRest,
         orders_sent = heroBridgeMetrics and heroBridgeMetrics.orders_sent or botSummary.orders_sent,
         abilities_cast = stats.abilitiesCast or 0,
+        evacuation_stats = (#evacuationStatsList > 0) and json.array(evacuationStatsList) or nil,
         hero_casts_sent = heroBridgeMetrics and heroBridgeMetrics.ability_casts or botSummary.casts_sent,
         hero_dodges = botSummary.dodges_triggered,
         mean_angular_spread = round3(hordeMetrics.mean_angular_spread or 0),
@@ -2341,6 +2416,7 @@ local function parseArgs(argv)
         elseif a == "--release-campaign" then opts.releaseCampaign = true
         elseif a == "--full-campaign" then opts.fullCampaign = true; opts.releaseCampaign = true
         elseif a == "--act1-campaign" then opts.act1Campaign = true; opts.releaseCampaign = true; opts.act = 1
+        elseif a == "--r8-evac" then opts.r8Evac = true
         elseif a == "--scenario" and argv[i + 1] then opts.scenario = argv[i + 1]; i = i + 1
         elseif a == "--team-preset" and argv[i + 1] then opts.teamPreset = argv[i + 1]; i = i + 1
         elseif a == "--heroes" and argv[i + 1] then opts.heroes = argv[i + 1]; i = i + 1
@@ -2404,6 +2480,7 @@ if isMainScript() then
         releaseCampaign = opts.releaseCampaign,
         fullCampaign = opts.fullCampaign,
         act1Campaign = opts.act1Campaign,
+        r8Evac = opts.r8Evac,
         densityMode = opts.densityMode,
         act = opts.act,
         orderCadence = opts.orderCadence,

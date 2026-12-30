@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -75,3 +76,53 @@ def test_r8_evacuation_live_enemies_and_legacy_compat() -> None:
     )
     assert proc.returncode == 0, f"R8 evacuation check failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     assert "R8_EVAC_OK" in proc.stdout, f"Missing R8_EVAC_OK in stdout:\n{proc.stdout}"
+
+
+def test_r8_act1_campaign_live_evacuation_end_to_end(tmp_path: Path) -> None:
+    """Verify --act1-campaign --r8-evac transitions into live evacuation before manager:finish and records evacuation_stats."""
+    luajit_exe = str(discover_luajit_exe())
+    out_trace = tmp_path / "act1_r8_evac_seed805.json"
+    proc = subprocess.run(
+        [
+            luajit_exe,
+            str(SIM_DIR / "lua" / "sim_runner.lua"),
+            "--demo",
+            "--act1-campaign",
+            "--r8-evac",
+            "--team-preset",
+            "v2_core",
+            "--gift-mode",
+            "draft",
+            "--seed",
+            "805",
+            "--normal-duration",
+            "8",
+            "--trolls-duration",
+            "8",
+            "--max-stage-time",
+            "180",
+            "--out",
+            str(out_trace),
+        ],
+        cwd=str(WORKTREE_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=150.0,
+    )
+    assert proc.returncode == 0, f"Act I --r8-evac failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert out_trace.is_file(), "Act I --r8-evac trace JSON was not written"
+    doc = json.loads(out_trace.read_text(encoding="utf-8"))
+    summary = doc.get("summary") or {}
+    assert int(summary.get("runtime_errors", -1)) == 0, f"Non-zero runtime_errors: {summary}"
+    assert summary.get("outcome") not in ("SOFTLOCK_HANG", "TIMEOUT"), f"Bad Act I outcome: {summary}"
+    assert int(summary.get("orphans_after_rest", -1)) == 0, f"Orphan enemies after evac/rest: {summary}"
+    ev_stats = summary.get("evacuation_stats") or []
+    assert len(ev_stats) == 3, f"Expected all 3 Act I evacuations in --r8-evac: {summary}"
+    for ev in ev_stats:
+        assert ev.get("mode") == "r8_live", f"Expected r8_live mode: {ev}"
+        assert int(ev.get("combat_steps", 0)) > 0, f"Expected combat_steps > 0: {ev}"
+        assert int(ev.get("live_enemy_ticks", 0)) > 0, f"Expected live_enemy_ticks > 0: {ev}"
+        assert int(ev.get("peak_live_enemies", 0)) > 0, f"Expected peak_live_enemies > 0: {ev}"
+        assert ev.get("aborted_reason") is None, f"Unexpected evacuation abort: {ev}"
+        assert ev.get("cleared") is True, f"Evacuation did not clear cleanly: {ev}"
+        assert ev.get("all_safe_detached") is True, f"all_safe_detached must be True: {ev}"
