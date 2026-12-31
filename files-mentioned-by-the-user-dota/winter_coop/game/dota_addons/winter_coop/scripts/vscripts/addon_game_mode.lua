@@ -331,13 +331,10 @@ local function tick()
   local isFinalStage=s.campaign and Campaign.isFinalBossStage(Campaign.currentStage())
   local rescued=false
   if isFinalStage then
-   rescued=not (Campaign.state and Campaign.state.finalRetryUsed)
-   if rescued then
-    s.dead={} s.waiting={} s.lives=s.lives or {} s.zeroHeartPlayers=s.zeroHeartPlayers or {}
-    for _,id in ipairs(ids) do
-     if R.hearts(s,id)<=0 then s.lives[id]=1 s.zeroHeartPlayers[id]=nil end
-    end
-   end
+   -- Owner R8 ruling: emergency team wipe rescue (1/run) does NOT apply in the Mirror Copies final;
+   -- normal individual hearts still work via R.down/s.waiting, and a full wipe ends the run in defeat.
+   rescued=false
+   s.phase="lost"
   else
    rescued=R.handleWipe(s,ids)
   end
@@ -356,12 +353,8 @@ local function tick()
    end
    if s.campaign then advanceCampaign(t,true) else s.phase="test_idle" end
   elseif s.campaign then
-   if isFinalStage then
-    advanceCampaign(t,true)
-   else
-    Campaign.state.active=false
-    Campaign.state.failed=true
-   end
+   Campaign.state.active=false
+   Campaign.state.failed=true
   end
   if rescued then
    if s.phase=="rest" then
