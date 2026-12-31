@@ -67,6 +67,7 @@ local ENCOUNTER_DISPLAY = {
     ghost = "ghost",
     stone = "stone",
     winged = "winged",
+    walrus = "walrus",
     meepo = "meepo",
     boss_ogre_duo = "ogre_duo",
     ogre = "ogre_duo",

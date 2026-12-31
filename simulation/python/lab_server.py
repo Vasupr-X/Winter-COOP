@@ -107,6 +107,7 @@ ENCOUNTERS: tuple[str, ...] = (
     "ghost",
     "stone",
     "winged",
+    "walrus",
     "meepo",
 )
 BOSSES: tuple[str, ...] = (

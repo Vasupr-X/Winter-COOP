@@ -6,7 +6,7 @@
   "total_scenarios": 17,
   "total_runtime_errors": 0,
   "total_chen_tamed_illegal": 0,
-  "note_walrus_sync": "In main-team 6b69b84, winter/encounters/walrus.lua replaces meepo; Lab branch experiment/wc-simulation awaits authorized git merge of 6b69b84 to activate walrus without violating isolation_no_main_game_edits.",
+  "note_walrus_sync": "Synced with c7e4d6c (389e226): winter/encounters/walrus.lua active as 9th R8 family (meepo kept as deferred).",
   "rows": [
     {
       "kind": "family",
@@ -25,7 +25,7 @@
       "abilities_cast": 100,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 17.69
+      "wall_s": 17.01
     },
     {
       "kind": "family",
@@ -34,17 +34,17 @@
       "seed": 1002,
       "replay_file": "demos_r8_17/demo_r8_family_ghost.json",
       "outcome": "LEGITIMATE_WIPE",
-      "duration_s": 30.4,
-      "frames_count": 153,
+      "duration_s": 33.4,
+      "frames_count": 168,
       "events_count": 0,
-      "peak_live_enemies": 62,
-      "enemy_kills": 31,
+      "peak_live_enemies": 69,
+      "enemy_kills": 71,
       "hero_deaths": 4,
-      "total_damage_dealt": 33792.8,
-      "abilities_cast": 66,
+      "total_damage_dealt": 46329.9,
+      "abilities_cast": 69,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 12.98
+      "wall_s": 13.73
     },
     {
       "kind": "family",
@@ -63,7 +63,7 @@
       "abilities_cast": 24,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 18.48
+      "wall_s": 20.87
     },
     {
       "kind": "family",
@@ -72,17 +72,17 @@
       "seed": 1004,
       "replay_file": "demos_r8_17/demo_r8_family_forest.json",
       "outcome": "LEGITIMATE_WIPE",
-      "duration_s": 23.3,
-      "frames_count": 118,
+      "duration_s": 18.2,
+      "frames_count": 92,
       "events_count": 0,
-      "peak_live_enemies": 76,
-      "enemy_kills": 47,
+      "peak_live_enemies": 61,
+      "enemy_kills": 28,
       "hero_deaths": 4,
-      "total_damage_dealt": 50887.2,
-      "abilities_cast": 65,
+      "total_damage_dealt": 40394.0,
+      "abilities_cast": 57,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 11.92
+      "wall_s": 6.79
     },
     {
       "kind": "family",
@@ -91,17 +91,17 @@
       "seed": 1005,
       "replay_file": "demos_r8_17/demo_r8_family_bears.json",
       "outcome": "LEGITIMATE_WIPE",
-      "duration_s": 28.3,
-      "frames_count": 143,
+      "duration_s": 27.2,
+      "frames_count": 137,
       "events_count": 0,
-      "peak_live_enemies": 61,
-      "enemy_kills": 34,
+      "peak_live_enemies": 62,
+      "enemy_kills": 18,
       "hero_deaths": 4,
-      "total_damage_dealt": 49481.4,
-      "abilities_cast": 20,
+      "total_damage_dealt": 42428.0,
+      "abilities_cast": 18,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 7.88
+      "wall_s": 7.67
     },
     {
       "kind": "family",
@@ -110,17 +110,17 @@
       "seed": 1006,
       "replay_file": "demos_r8_17/demo_r8_family_mechanical.json",
       "outcome": "LEGITIMATE_WIPE",
-      "duration_s": 34.6,
-      "frames_count": 174,
+      "duration_s": 33.8,
+      "frames_count": 170,
       "events_count": 0,
-      "peak_live_enemies": 64,
-      "enemy_kills": 8,
+      "peak_live_enemies": 65,
+      "enemy_kills": 9,
       "hero_deaths": 4,
-      "total_damage_dealt": 20429.2,
-      "abilities_cast": 35,
+      "total_damage_dealt": 20068.0,
+      "abilities_cast": 34,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 14.93
+      "wall_s": 13.42
     },
     {
       "kind": "family",
@@ -139,7 +139,7 @@
       "abilities_cast": 67,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 13.81
+      "wall_s": 13.97
     },
     {
       "kind": "family",
@@ -147,37 +147,37 @@
       "preset": "v1_classic",
       "seed": 1008,
       "replay_file": "demos_r8_17/demo_r8_family_winged.json",
-      "outcome": "VICTORY",
-      "duration_s": 67.6,
-      "frames_count": 339,
+      "outcome": "LEGITIMATE_WIPE",
+      "duration_s": 65.3,
+      "frames_count": 328,
       "events_count": 0,
-      "peak_live_enemies": 61,
-      "enemy_kills": 72,
-      "hero_deaths": 1,
-      "total_damage_dealt": 53026.8,
-      "abilities_cast": 34,
+      "peak_live_enemies": 62,
+      "enemy_kills": 56,
+      "hero_deaths": 4,
+      "total_damage_dealt": 47698.4,
+      "abilities_cast": 30,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 19.71
+      "wall_s": 24.24
     },
     {
       "kind": "family",
-      "scenario": "meepo",
+      "scenario": "walrus",
       "preset": "v2_core",
       "seed": 1009,
-      "replay_file": "demos_r8_17/demo_r8_family_meepo.json",
-      "outcome": "LEGITIMATE_WIPE",
-      "duration_s": 18.9,
-      "frames_count": 96,
+      "replay_file": "demos_r8_17/demo_r8_family_walrus.json",
+      "outcome": "VICTORY",
+      "duration_s": 71,
+      "frames_count": 356,
       "events_count": 0,
-      "peak_live_enemies": 99,
-      "enemy_kills": 8,
-      "hero_deaths": 4,
-      "total_damage_dealt": 24818.4,
-      "abilities_cast": 20,
+      "peak_live_enemies": 64,
+      "enemy_kills": 72,
+      "hero_deaths": 1,
+      "total_damage_dealt": 49276.4,
+      "abilities_cast": 101,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 10.66
+      "wall_s": 21.0
     },
     {
       "kind": "boss",
@@ -192,11 +192,11 @@
       "peak_live_enemies": 2,
       "enemy_kills": 0,
       "hero_deaths": 0,
-      "total_damage_dealt": 29184.0,
-      "abilities_cast": 31,
+      "total_damage_dealt": 28819.9,
+      "abilities_cast": 33,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 4.7
+      "wall_s": 4.45
     },
     {
       "kind": "boss",
@@ -215,7 +215,7 @@
       "abilities_cast": 42,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 7.66
+      "wall_s": 6.85
     },
     {
       "kind": "boss",
@@ -234,7 +234,7 @@
       "abilities_cast": 50,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 13.98
+      "wall_s": 11.95
     },
     {
       "kind": "boss",
@@ -243,17 +243,17 @@
       "seed": 1014,
       "replay_file": "demos_r8_17/demo_r8_boss_razor.json",
       "outcome": "LEGITIMATE_WIPE",
-      "duration_s": 56.8,
-      "frames_count": 285,
+      "duration_s": 54.4,
+      "frames_count": 273,
       "events_count": 0,
       "peak_live_enemies": 1,
       "enemy_kills": 1,
       "hero_deaths": 4,
-      "total_damage_dealt": 20375.9,
-      "abilities_cast": 31,
+      "total_damage_dealt": 21536.6,
+      "abilities_cast": 32,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 3.03
+      "wall_s": 3.18
     },
     {
       "kind": "boss",
@@ -262,17 +262,17 @@
       "seed": 1015,
       "replay_file": "demos_r8_17/demo_r8_boss_jakiro.json",
       "outcome": "VICTORY",
-      "duration_s": 35.5,
-      "frames_count": 179,
+      "duration_s": 35.4,
+      "frames_count": 178,
       "events_count": 0,
       "peak_live_enemies": 1,
       "enemy_kills": 1,
       "hero_deaths": 0,
-      "total_damage_dealt": 22970.1,
-      "abilities_cast": 76,
+      "total_damage_dealt": 23594.0,
+      "abilities_cast": 77,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 4.8
+      "wall_s": 5.06
     },
     {
       "kind": "boss",
@@ -291,7 +291,7 @@
       "abilities_cast": 12,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 1.11
+      "wall_s": 1.05
     },
     {
       "kind": "boss",
@@ -310,7 +310,7 @@
       "abilities_cast": 18,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 6.52
+      "wall_s": 6.16
     },
     {
       "kind": "boss",
@@ -319,17 +319,17 @@
       "seed": 1018,
       "replay_file": "demos_r8_17/demo_r8_boss_mirror_copies.json",
       "outcome": "VICTORY",
-      "duration_s": 47.7,
-      "frames_count": 240,
+      "duration_s": 53,
+      "frames_count": 266,
       "events_count": 0,
       "peak_live_enemies": 4,
       "enemy_kills": 4,
       "hero_deaths": 0,
-      "total_damage_dealt": 13339.6,
-      "abilities_cast": 44,
+      "total_damage_dealt": 16217.1,
+      "abilities_cast": 52,
       "chen_tamed_illegal": 0,
       "runtime_errors": 0,
-      "wall_s": 6.01
+      "wall_s": 7.28
     }
   ]
 }

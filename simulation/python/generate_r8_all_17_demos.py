@@ -36,7 +36,7 @@ ENEMY_FAMILIES: tuple[tuple[str, str, int], ...] = (
     ("mechanical", "v4_control_burst", 1006),
     ("stone", "v2_core", 1007),
     ("winged", "v1_classic", 1008),
-    ("meepo", "v2_core", 1009),
+    ("walrus", "v2_core", 1009),
 )
 
 BOSSES: tuple[tuple[str, str, int], ...] = (
@@ -139,7 +139,7 @@ def main() -> int:
         "total_scenarios": len(rows),
         "total_runtime_errors": total_errors,
         "total_chen_tamed_illegal": total_illegal_chen,
-        "note_walrus_sync": "In main-team 6b69b84, winter/encounters/walrus.lua replaces meepo; Lab branch experiment/wc-simulation awaits authorized git merge of 6b69b84 to activate walrus without violating isolation_no_main_game_edits.",
+        "note_walrus_sync": "Synced with c7e4d6c (389e226): winter/encounters/walrus.lua active as 9th R8 family (meepo kept as deferred).",
         "rows": rows,
     }
     (ARTIFACTS_DIR / "r8_all_17_mechanics_report.json").write_text(
