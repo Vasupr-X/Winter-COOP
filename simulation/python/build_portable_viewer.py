@@ -26,6 +26,11 @@ DEFAULT_MAX_MB = 11.4  # Strictly < 12.0 MB decimal (11.95 MB) and < 12.0 MiB bi
 
 # Canonical demo traces checked in simulation/artifacts/ (then simulation/runs/).
 DEMO_TRACE_SPECS: tuple[tuple[str, str], ...] = (
+    ("demo_r8_act1_v1_classic_boss_v1_victory.json", "R8 Act I: Classic Victory (r8_boss_v1 + Live Evac)"),
+    ("demo_r8_act1_v2_core_live_evac.json", "R8 Act I: Core (Live Evacuation, Peak 68)"),
+    ("demo_r8_act1_fullstack_ai_live_evac.json", "R8 Act I: Full-Stack AI + Live Evacuation"),
+    ("demo_r8_full_campaign_acts123_live_evac.json", "R8 Full Act I-III Campaign: Core (33 Stages, 9 Live Evacs)"),
+    ("demo_r8_full_campaign_v1_classic_acts123.json", "R8 Full Act I-III Campaign: Classic (33 Stages, 9 Live Evacs)"),
     ("demo_act1_v1_classic_puck.json", "Act I Pkg9: Classic (Puck Orb/Jaunt)"),
     ("demo_act1_v2_core_pkg9.json", "Act I Pkg9: Core (Drow/Io/Pudge/Sven)"),
     ("demo_act1_v4_control_pkg9.json", "Act I Pkg9: Control (Chen/ES/Bat/Lich)"),
@@ -65,6 +70,14 @@ STAGE6_METRIC_ARTIFACTS: tuple[tuple[str, str], ...] = (
     ("hero_gen2_unseen_eval", "hero_gen2_unseen_eval.json"),
     ("horde_gen3_report", "horde_gen3_report.json"),
     ("economy_rl_report", "economy_rl_report.json"),
+    ("r8_act1_evac_comparison", "r8_act1_evac_comparison.json"),
+    ("r8_act1_ai_stack_comparison", "r8_act1_ai_stack_comparison.json"),
+    ("r8_multi_boss_comparison", "r8_multi_boss_comparison.json"),
+    ("r8_multi_v2_comparison", "r8_multi_v2_comparison.json"),
+    ("r8_full_campaign_acts123_eval", "r8_full_campaign_acts123_eval.json"),
+    ("r8_active_items_audit", "r8_active_items_audit.json"),
+    ("r8_act1_chronicle", "r8_act1_chronicle.json"),
+    ("r8_full_campaign_chronicle", "r8_full_campaign_chronicle.json"),
 )
 
 _PARITY_EXACT_KEYS: frozenset[str] = frozenset(
