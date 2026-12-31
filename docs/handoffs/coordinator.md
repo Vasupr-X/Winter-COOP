@@ -67,3 +67,59 @@
 2. Провести независимое Red-Team ревью (`wc-reviewer`) объединённого коммита (особенно перенос `bb816b5` и `vconsole.patch`).
 3. Опубликовать `feat/autonomous-dota-testing` в `origin`, записать `C:\Users\RemoteWork\WinterCoop-Inbox-bridge-bb816b5\READY.txt` (без секретов!) для локального Codex.
 4. После открытия новой защищённой сессии Codex — самостоятельно выполнить повторный Пилот 1 (`drow_g2`) с реальным визуальным анализом Ice Shards (включая burst/contact sheet), затем 5 архетипов и раздельную проверку Package 8c / Package 9.
+
+---
+
+## 6. VPS Checkpoint (2026-12-30 — `wc-main` Coordinator)
+
+- **Актуальные ветки и SHA:**
+  - `feat/autonomous-dota-testing` (`~/wc/development`): **`9e2bbd75db80b34a28e01e135f8ad702b2749ec9`** (`AGENTS.md`, `GEMINI.md`, `docs/DESIGN_PROPOSALS.md`; `L1_STATIC=PASS 11/0/1`, `L2_MOCK_LUA=PASS 99/0/1`).
+  - `fix/piano-drow-baseline-977079b` (`~/wc/pilot5`): **`cc4af3c64ee1ab7d2267d847c6924d763007c2d5`** (`9 files, +415/-233` поверх `977079b`).
+  - Авторитетный источник дизайна: `origin/chore/design-dec29:docs/design/Winter_Coop_R7_Design_Delta_2026-12-29.md` (`22823d5`) + приоритет последних решений владельца.
+- **Синхронизация с Simulation Lab:**
+  - Lab опубликовала `823cb3e` (только инструкции); Stage5 seed10 (`d41a0756df7b9fb2`) — экспериментальный прогон, **не** дизайн.
+  - Подтверждено Lab: общее кэширование модификаторов небезопасно; Windows-команда `sim_runner.lua:571` требует отдельного фикса на стороне Lab.
+- **Точные критерии технической приёмки `Pilot5` (`pilot_drow_g2` @ `cc4af3c`, за гейтом моста и владельца):**
+  1. **Pre-flight:** сверены и закрыты расхождения по 3 локальным файлам на ПК владельца; установленный аддон точно соответствует `cc4af3c`; `sshd` (`PermitListen 127.0.0.1:17891` для `agy`) активен; сессия `WcDotaBridge` (`vconsole_pilot`) открыта владельцем.
+  2. **Поведенческий цикл (0 ложных PASS):** `heroStableOk=true` (без телепорта в лобби), `baselineMoveOk=true` (мобильный `npc_winter_wolf` проходит коридор до стены), `castOk=true` + `wallSeen=true` (`peakModels=23` / сплошная П-стена `ice_spike_lrg.vmdl`, `iceWallZ=-140±8`), `wallBlockedOk=true` (`preWallBlocks > 0` и `midWallBlocks > 0`, волк реально остановлен), `cleanEnd=true` (`0` утечек моделей/блоков/FX/obstructions), `postCleanupMoveOk=true` (коридор снова проходим).
+  3. **Визуальные и лог-доказательства:** WGC-кадры всех 5 шагов + burst/contact sheet подтверждают 0 щелей и 0 торчащего тёмного обломка; `0` `Script Runtime Error` / `ERROR_FILEOPEN` в `console.log`; повторный запуск чистый.
+- **Оффлайн-триаж регрессий R7 (по дельте 29.12 @ `22823d5`, без новых механик и без пуша до ревью):**
+  1. `wc-test-infra`: Linux-разделитель пути в `tools/dota_bridge/remote_client.ps1` и ожидание стены `pollG2Wall` в `drow_full` (`winter/autotest_bridge.lua`).
+  2. Регрессионный аудит соответствия кода дельте 29.12: 13 разрешённых / запрещённых целей Chen, контракты боссов (вкл. Elder Titan: пол повреждает только стомп Astral Spirit, Earth Splitter — никогда; Ogre/Razor/AA/Enigma; геройский CC и запрет приручения у зеркал), эвакуация/экономика.
+- **Ограничения и блокеры:** без новых механик, без правок `main`, без `git push` до ревью, без доступа к игре/мосту/ПК владельца; ждём `sshd` (`agy-forwarding.sh`), согласование локального `user.email`, сверку 3 локальных файлов и разрешение владельца на `pilot5`.
+
+---
+
+## 7. Итоги повторного делегирования `Pilot5` (2026-12-30 — второй тайминг-прогон и слепой тест)
+
+- **Независимые ID делегирования (`cc4af3c`):**
+  - `wc-test-infra` (`pilot5`): `id = ae6f0c1b-caf1-49cf-a770-693fba55a374` (`reviewOf = null`).
+  - `wc-reviewer` (`pilot5`): `id = 24e7802f-d1b6-43ee-a704-b78f09153ae2` (`reviewOf = ae6f0c1b-caf1-49cf-a770-693fba55a374`).
+- **Вердикты:**
+  - **Ревьюер (`wc-reviewer`):** **`PASS`** (отчёт `wc-test-infra` корректен, факты отделены от прогнозов).
+  - **Функциональный `L3_ENGINE_TECH`:** **`PASS`** — логами подтверждены мобильный baseline (`620.0→888.7`, `disp=268.7`, `speed=310.0`), коллизия стены (`BEFORE_CAST wallBlocks=0` во 2-м прогоне; `preWallBlocks=23`; `blockEndX=687.0` и обход `560.2,-229.9`, `wallBlockedOk=true`), полная очистка (`endWalls/Blocks/Models/Fx=0`, `obs 82→82`) и повторное открытие пути (`POST_CLEANUP_MOVE 620.0→888.7`).
+  - **Тайминг съёмки (stock vs diagnostic):** в stock-прогоне зафиксирован **дефект тайминга захвата** (`01_precast` снят уже после каста); диагностический прогон с задержкой **`+2.8с`** локализовал проблему и подтвердил чистоту механики (независимый слепой тест различил кадры `E/F/D`).
+  - **Визуальный / игровой `L4_AUTHOR_PLAYTEST`:** **`OPEN`** — визуальные зазоры кристаллов на `03_blocked_path` и игровое качество оценивает исключительно владелец.
+- **Известный Lua-дефект (зафиксирован отдельно):** `common.lua:164` self-test `SetParticleControl got table`.
+- **Статус R7:** **Owner hold for R7** — никаких новых реализаций и развёртывания R7 до явного решения владельца. Ожидание дальнейших указаний.
+
+---
+
+## 8. Итоги автономного прогона R8 Акт I (2026-12-31 — `wc-main` Coordinator)
+
+- **Источник дизайна:** `origin/chore/design-r8-dec30` (`1b71cd8`, модульная база `docs/design/Winter_Coop_R8/`).
+- **Выполненные и проверенные срезы (ветка `feat/autonomous-dota-testing`):**
+  1. **Коммит `b939aa2` (`r8-act1-nodeath-bonus-and-normal-scaling`):**
+     - **Срез 1 (`02_PROGRESSION.md §2.4 [У]`):** учёт смертей команды за бой/эвакуацию (`winter/run.lua`: `fightHeroDeaths`, `resetFightDeaths`, `isNoDeathFight`), `+15%` бонус от реально заработанной базовой награды (`winter/economy.lua`: `noDeathBonusPct = 0.15`), сквозная интеграция в `winter/progression.lua` (отдельное событие `NO_DEATH_BONUS` в `Trace.log`) и `addon_game_mode.lua` (`advanceCampaign` + сброс на старте боя).
+     - **Срез 2 (`02_PROGRESSION.md §1.2 [У]`):** чисто-Lua настраиваемое масштабирование max HP и базовых атак обычных врагов по номеру стычки (`winter/encounters/density_cfg.lua`: `[Э]` +10/+15/+17% с клампом `1..9`, `NaN`-защитой, `spellMult = 1.0`), подключённое через общий идемпотентный `Manager:applyNormalEnemyScale` в `winter/encounters/manager.lua` и `winter/arena.lua` (покрывает и `spawnUnit`, и `A.queue -> A.update -> A.spawn`; боссы и босс-фазы исключены).
+     - **Ревью (`wc-reviewer` `3b69d084...`):** после закрытия всех 4 блокеров — **`APPROVE_WITH_MINOR`**.
+     - **Валидаторы (`wc-run validators`):** `L1_STATIC=PASS (11/0/1)`, `L2_MOCK_LUA=PASS (99/0/1)`.
+  2. **Аудит и критические runtime-фиксы `Ogre Duo` (`winter/bosses/ogre_duo.lua`, `wc-reviewer` `d767b4b4...`):**
+     - Исправлен **CRITICAL** forward-reference баг `damageHeroesInCircle` (ранее все камни от прыжка и яростного удара наносили `0` урона и `0` стана из-за тихого `pcall` в `runTimer`), добавлено логирование ошибок `finish` в `runTimer`.
+     - Исправлен **MAJOR** баг Cold Embrace (`tryCheckColdEmbrace`): точный float HP% вместо усечения `GetHealthPercent()` до `0` при `<1% HP`, убран безусловный реарм в `_wcOnDestroy` (исключён бесконечный цикл Cold Embrace).
+     - Исправлен **MINOR-MAJOR** баг `boss_died`: прерывание `frost_shield` через `interruptBossAttack` при смерти Громилы (Чародей больше не зависает на ~4.1с).
+     - **Валидаторы (`wc-run validators`):** `L1_STATIC=PASS (11/0/1)`, `L2_MOCK_LUA=PASS (99/0/1)`.
+- **Следующая очередь R8 (точка продолжения):**
+  1. Оставшиеся находки `Ogre Duo` (`d767b4b4...`): реальное ускорение scripted `smash` при ярости (`+60 AS`), проверка stun/freeze на windup и `ice_projectile` в `dev.lua`/TestTools + `L3` проверка VFX.
+  2. Вертикальный срез **Моржогров** (`04_ENCOUNTERS/07_walrus.md`, замена `meepo` в активной девятке с сохранением модулей Meepo как отложенных).
+  3. Выравнивание белого списка 13 целей **Chen** (`03_HEROES/chen.md`) и параллельные треки 18 героев / остальных боссов / зеркального финала.
