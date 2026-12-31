@@ -14,7 +14,7 @@
       "all_safe_detached": true,
       "cleared": true,
       "evac_ability_casts": 2,
-      "evac_item_casts": 0,
+      "evac_item_casts": 4,
       "item": "item_blade_mail",
       "peak_live_enemies": 14,
       "runtime_errors": 0

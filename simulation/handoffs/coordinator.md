@@ -128,9 +128,8 @@
          - `v1_classic` (`seed=921`, Act I `--r8-evac`): `gen2_lua` `TIMEOUT` (`allyRescues=375`) → **`r8_boss_v1_upd85` `VICTORY`** (`allyRescues=437`, +16.5%).
          - `v4_control_burst` (`seed=922`, Act I `--r8-evac`): `gen2_lua` `TIMEOUT` (`allyRescues=248`) → `r8_boss_v1_upd85` `TIMEOUT` (`allyRescues=291`, +17.3%).
          - Вывод: целевое дообучение на боссах перевело `v1_classic` в `VICTORY` и сохранило/усилило спасение союзников при эвакуации; прежние модели сохранены.
-    6. Аудит активных предметов в живой эвакуации (`R8-T8`, `audit_r8_active_items.py` → `r8_active_items_audit.json`, `0` ошибок):
-       - **6/7 подтверждены с реальным кастом и КД:** `item_phase_boots` (`9`), `item_blink` (`8`), `item_glimmer_cape` (`5`), `item_force_staff` (`4`), `item_black_king_bar` (`4`), `item_shivas_guard` (`1`).
-       - **Выявлен дефект адаптера:** `item_blade_mail` дал `itemCasts=0` даже при 55% HP (проверить `item_blade_mail` в `s2_adapter.lua`).
+    6. Аудит активных предметов в живой эвакуации (`R8-T8`/`R8-T9`, `audit_r8_active_items.py` → `r8_active_items_audit.json`, `0` ошибок):
+       - **7/7 подтверждены с реальным кастом и КД:** `item_phase_boots` (`9`), `item_blink` (`8`), `item_glimmer_cape` (`5`), `item_blade_mail` (`4` — исправлено в `s2_adapter.lua:1533`, добавлены `active/cooldown/manaCost/behavior`), `item_force_staff` (`4`), `item_black_king_bar` (`4`), `item_shivas_guard` (`1`).
     4. Индивидуальное поведение боссов и противников.
     5. Сравнительные эксперименты и обучение моделей.
     - *`R8-T2` (производительность `Stage5 seed10`) переведена во второстепенные: заниматься только если реально тормозит эксперименты, не тратить ресурсы ради формального лимита `120 с`.*

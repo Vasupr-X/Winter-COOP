@@ -1530,7 +1530,7 @@ function S2Adapter.new(opts)
         item_lesser_crit        = { cost = 2000, dmg = 38 },
         item_greater_crit       = { cost = 5100, dmg = 92 },
         item_desolator          = { cost = 3500, dmg = 55 },
-        item_blade_mail         = { cost = 2100, dmg = 18, armor = 7 },
+        item_blade_mail         = { cost = 2100, dmg = 18, armor = 7, active = true, cooldown = 25, manaCost = 25, behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" },
         item_bfury              = { cost = 4100, dmg = 50, hpRegen = 7.5, manaRegen = 2.75 },
         item_maelstrom          = { cost = 2950, dmg = 38, as = 15 },
         item_mjollnir           = { cost = 5500, dmg = 42, as = 85 },
