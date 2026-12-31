@@ -42,7 +42,16 @@ Mirror.CFG = {
  woundedAllyHpPct = 50,
  peelHpPct = 42,
  antiExploitScanStashAndGround = true, -- [TRIAL_PARAM] Dec 28 Delta §3.8: scan stash 9..14 + all owned ground drops map-wide
+ copyHpBasePct = 120, -- R8 author ruling: 120% HP + 5 pp per remaining team heart, snapshotted at creation
+ copyAttackBasePct = 115, -- R8 author ruling: 115% attack damage + 5 pp per remaining team heart, snapshotted at creation
+ copyPerTeamHeartPct = 5,
 }
+
+function Mirror.computeCopyMultipliers(teamHearts)
+ local hearts = math.max(0, math.floor(tonumber(teamHearts) or 0))
+ local bonus = hearts * (Mirror.CFG.copyPerTeamHeartPct or 5)
+ return (Mirror.CFG.copyHpBasePct or 120) + bonus, (Mirror.CFG.copyAttackBasePct or 115) + bonus
+end
 
 -- Safe copy exclusion rules for build snapshots:
 --   - UI/system helpers (`wc_exit`, `wc_client`) have no valid combat role on enemy AI.
@@ -1425,7 +1434,7 @@ function Mirror.captureBuildSnapshot(hero, playerId)
 end
 
 -- Spawn an independent enemy-side hero copy (DOTA_TEAM_BADGUYS, zero player control rights).
-function Mirror.spawnCopyEntity(snapshot, pos)
+function Mirror.spawnCopyEntity(snapshot, pos, opts)
  if not CreateUnitByName then return nil end
  local spawnPos = makeGroundVector(pos and pos.x or 0, pos and pos.y or 0, pos and pos.z or 0, nil)
  local copy = CreateUnitByName(snapshot.unitName, spawnPos, true, nil, nil, DOTA_TEAM_BADGUYS)
@@ -1556,6 +1565,36 @@ function Mirror.spawnCopyEntity(snapshot, pos)
   if okM and mod and not mod._appliedInOnCreated and mod.ApplyPayload then
    pcall(mod.ApplyPayload, mod, modPayload)
   end
+ end
+ -- R8 author ruling: 120% HP & 115% base attack damage + 5 pp per remaining team heart, fixed at creation.
+ local totalHearts = (opts and opts.teamHearts) or (snapshot and snapshot.teamHearts)
+ if totalHearts == nil then
+  totalHearts = 0
+  local st = GameRules and GameRules.WinterState
+  if st and type(st.lives) == "table" then
+   for _, v in pairs(st.lives) do
+    local n = tonumber(v) or 0
+    if n > 0 then totalHearts = totalHearts + math.floor(n) end
+   end
+  end
+ end
+ local hpPct, atkPct = Mirror.computeCopyMultipliers(totalHearts)
+ copy.wcCopyHpPct = hpPct
+ copy.wcCopyAttackPct = atkPct
+ copy.wcCopyTeamHearts = math.max(0, math.floor(tonumber(totalHearts) or 0))
+ if copy.GetMaxHealth and copy.SetMaxHealth then
+  local curMax = tonumber(copy:GetMaxHealth()) or 0
+  if curMax > 0 then
+   local scaledHp = math.max(1, math.floor(curMax * (hpPct / 100) + 0.5))
+   if copy.SetBaseMaxHealth then pcall(copy.SetBaseMaxHealth, copy, scaledHp) end
+   pcall(copy.SetMaxHealth, copy, scaledHp)
+  end
+ end
+ if copy.GetBaseDamageMin and copy.SetBaseDamageMin and copy.GetBaseDamageMax and copy.SetBaseDamageMax then
+  local bMin = tonumber(copy:GetBaseDamageMin()) or 0
+  local bMax = tonumber(copy:GetBaseDamageMax()) or 0
+  if bMin > 0 then pcall(copy.SetBaseDamageMin, copy, math.max(1, math.floor(bMin * (atkPct / 100) + 0.5))) end
+  if bMax > 0 then pcall(copy.SetBaseDamageMax, copy, math.max(1, math.floor(bMax * (atkPct / 100) + 0.5))) end
  end
  if copy.SetHealth and copy.GetMaxHealth then copy:SetHealth(copy:GetMaxHealth()) end
  if copy.SetMana and copy.GetMaxMana then copy:SetMana(copy:GetMaxMana()) end

@@ -694,7 +694,8 @@ function Razor.startRecoveryPhase(mgr, st, opts)
   end
   if #live == 0 then return nil end
   local pool = (#diff > 0) and diff or live
-  return pool[1]
+  local idx = (RandomInt and #pool > 1) and RandomInt(1, #pool) or 1
+  return pool[idx]
  end
 
  local active = true

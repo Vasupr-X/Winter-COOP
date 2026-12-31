@@ -25,7 +25,29 @@ function X.precache(ctx)
 end
 function X.valid(u) return u and (not u.IsNull or not u:IsNull()) end
 function X.live(u) return X.valid(u) and (not u.IsAlive or u:IsAlive()) end
-function X.ordinary(u) return X.live(u) and u.winterFoe and not (u.captain or u.elite or u.wcUntameable or BossImmunity.isBoss(u) or u:IsRealHero() or u:IsAncient()) end
+-- R8 author ruling: Chen may tame troll_healer, but NOT clockwerk, bear_large, troll_net, golem_granite, wildwing_ripper, walrus_large.
+local UNTAMEABLE_UNIT_NAMES = {
+ npc_winter_clockwerk = true,
+ npc_winter_bear_large = true,
+ npc_winter_troll_net = true,
+ npc_winter_golem_granite = true,
+ npc_winter_wildwing_ripper = true,
+ npc_winter_walrus_large = true,
+}
+local UNTAMEABLE_KINDS = {
+ clockwerk = true,
+ bear_large = true,
+ troll_net = true,
+ golem_granite = true,
+ wildwing_ripper = true,
+ walrus_large = true,
+}
+function X.ordinary(u)
+ if not (X.live(u) and u.winterFoe) then return false end
+ local uname = u.GetUnitName and u:GetUnitName() or nil
+ if (uname and UNTAMEABLE_UNIT_NAMES[uname]) or (u.wc and UNTAMEABLE_KINDS[u.wc]) then return false end
+ return not (u.captain or u.elite or u.wcUntameable or BossImmunity.isBoss(u) or u:IsRealHero() or u:IsAncient())
+end
 function X.all(h,p,r,both)
  return FindUnitsInRadius(h:GetTeamNumber(),p,nil,r,both and DOTA_UNIT_TARGET_TEAM_BOTH or DOTA_UNIT_TARGET_TEAM_ENEMY,
  DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_CLOSEST,false)

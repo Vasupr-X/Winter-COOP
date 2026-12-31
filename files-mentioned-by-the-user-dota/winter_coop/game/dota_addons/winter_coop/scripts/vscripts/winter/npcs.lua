@@ -1774,8 +1774,14 @@ end
 function NPCs.tickTrials(now)
  local t = tonumber(now) or getTime()
  local ph = NPCs.state.phoenix
- if ph and ph.active and (ph.endsAt or 0) > 0 and t >= ph.endsAt and (ph.hitsLeft or 0) > 0 then
-  NPCs.completePhoenixTrial()
+ if ph and ph.active then
+  if ph.eggUnit and (not isEntValid(ph.eggUnit) or (ph.eggUnit.IsAlive and not ph.eggUnit:IsAlive())) then
+   ph.hitsLeft = 0
+   ph.saved = false
+   NPCs.cleanupPhoenixTrial()
+  elseif (ph.endsAt or 0) > 0 and t >= ph.endsAt and (ph.hitsLeft or 0) > 0 then
+   NPCs.completePhoenixTrial()
+  end
  end
  local ot = NPCs.state.ogreTrial
  if ot and ot.active and (ot.endsAt or 0) > 0 and t >= ot.endsAt then

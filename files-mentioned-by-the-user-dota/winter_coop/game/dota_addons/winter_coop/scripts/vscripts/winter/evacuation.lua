@@ -54,8 +54,8 @@ Evac.CFG = {
  },
  maxLatchedPerHero = 4,
  freeSpeed = 440, -- Package 5 §21: free-roaming Greevil speed = 440 u/s
- dragSpeed = 440, -- Package 5 §21: constant drag speed = 440 u/s for 1..4 Greevils (0 scaling)
- maxDragSpeed = 440, -- Package 5 §21: kept equal to dragSpeed for backwards compatibility
+ dragSpeed = 400, -- R8 author ruling: full Greevil drag speed = 400 u/s
+ maxDragSpeed = 400, -- R8 author ruling: kept equal to dragSpeed for backwards compatibility
  hitsToDetach = 1, -- Package 5 §21: strictly 1 valid auto-attack detaches
  detachHits = 1, -- Package 5 §21: alias for external callers
  detachStunDuration = 1.0, -- Package 5 §21: 1.0s stun on detach

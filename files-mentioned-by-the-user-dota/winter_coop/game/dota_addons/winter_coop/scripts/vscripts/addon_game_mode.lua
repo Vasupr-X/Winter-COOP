@@ -278,9 +278,8 @@ local function tick()
    if s.tournament then
     s.tournament=nil
     if Duels.state.aborted then
-     print("[WC] duel tournament aborted (invalid/missing participant); returning to rest phase without campaign win")
-     s.phase="rest"
-     s.untilTime=t+R.config.rest
+     print("[WC] duel tournament aborted (invalid/missing participant); advancing campaign to rest phase")
+     advanceCampaign(t,false)
     else
      advanceCampaign(t,false)
     end
@@ -497,8 +496,10 @@ local function tick()
   end
   local stage=s.campaign and Campaign.currentStage()
   if stage and stage.kind=="minigame" then
-   -- Keep the intermission until the dedicated minigame is available.
-   stage=advanceCampaign(t,false)
+   -- Keep the intermission until the dedicated minigame is available, then give Act II rest/shop refresh.
+   advanceCampaign(t,false)
+   refreshRestShops()
+   return 0.1
   end
   if stage and stage.kind=="duels" then
    pcall(NPCs.cleanupAllTrials)

@@ -32,9 +32,45 @@ local function run()
  assert(AA.miniBlastCountForHp(95) == 1 and AA.miniBlastCountForHp(50) == 3 and AA.miniBlastCountForHp(10) == 5, "AA Mini Ice Blasts must scale 1..5")
  assert(Razor.computeChainDamage(400, 1) == 400 and Razor.computeChainDamage(400, 4) == 100, "Razor Chained Basic Attack must redistribute D / N")
 
- -- 2. Evacuation & Greevils invariants (Package 5 §21: constant 440 u/s drag for 1..4 Greevils)
- assert(Evac.computeDragSpeed(0) == 0 and Evac.computeDragSpeed(1) == 440 and Evac.computeDragSpeed(2) == 440 and Evac.computeDragSpeed(4) == 440,
-  "Package 5 §21: Greevil drag must be constant 440 u/s regardless of count (1..4)")
+ -- 2. Evacuation & Greevils invariants (R8 author ruling: full drag speed = 400 u/s)
+ assert(Evac.computeDragSpeed(0) == 0 and Evac.computeDragSpeed(1) == 400 and Evac.computeDragSpeed(2) == 400 and Evac.computeDragSpeed(4) == 400,
+  "R8 author ruling: Greevil drag must be 400 u/s regardless of count (1..4)")
+ -- R8 author ruling: Mirror Copies 120% HP & 115% attack + 5 pp per remaining team heart
+ do
+  local Mirror = require("winter.ai.mirror_copies")
+  local hp0, atk0 = Mirror.computeCopyMultipliers(0)
+  local hp4, atk4 = Mirror.computeCopyMultipliers(4)
+  local hp12, atk12 = Mirror.computeCopyMultipliers(12)
+  assert(hp0 == 120 and atk0 == 115, "Mirror 0 hearts must be 120/115")
+  assert(hp4 == 140 and atk4 == 135, "Mirror 4 hearts must be 140/135")
+  assert(hp12 == 180 and atk12 == 175, "Mirror 12 hearts must be 180/175")
+ end
+ -- R8 author ruling: Chen may tame troll_healer, but NOT clockwerk/bear_large/troll_net/golem_granite/wildwing_ripper/walrus_large
+ do
+  local X = require("winter.pack_common")
+  local function mk(uname, wc)
+   return {
+    winterFoe = true,
+    wc = wc,
+    IsNull = function() return false end,
+    IsAlive = function() return true end,
+    IsRealHero = function() return false end,
+    IsAncient = function() return false end,
+    GetUnitName = function() return uname end,
+   }
+  end
+  assert(X.ordinary(mk("npc_winter_troll_healer", "troll_healer")) == true, "Chen must be allowed to tame troll_healer")
+  for _, spec in ipairs({
+   { "npc_winter_clockwerk", "clockwerk" },
+   { "npc_winter_bear_large", "bear_large" },
+   { "npc_winter_troll_net", "troll_net" },
+   { "npc_winter_golem_granite", "golem_granite" },
+   { "npc_winter_wildwing_ripper", "wildwing_ripper" },
+   { "npc_winter_walrus_large", "walrus_large" },
+  }) do
+   assert(X.ordinary(mk(spec[1], spec[2])) == false, "Chen must NOT tame " .. spec[2])
+  end
+ end
  local gai = GreevilAI.new()
  for i = 1, 4 do
   local slot = gai:allocateLatchSlot("h0", "g" .. i)
