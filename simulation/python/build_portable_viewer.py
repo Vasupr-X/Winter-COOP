@@ -78,6 +78,7 @@ STAGE6_METRIC_ARTIFACTS: tuple[tuple[str, str], ...] = (
     ("r8_active_items_audit", "r8_active_items_audit.json"),
     ("r8_act1_chronicle", "r8_act1_chronicle.json"),
     ("r8_full_campaign_chronicle", "r8_full_campaign_chronicle.json"),
+    ("r8_all_17_mechanics_report", "r8_all_17_mechanics_report.json"),
 )
 
 _PARITY_EXACT_KEYS: frozenset[str] = frozenset(
