@@ -143,6 +143,9 @@
        - Оформлена сверка `simulation/docs/R8_FULL_MECHANICS_SYNC_AUDIT.md` (разделение дефектов симулятора, игровой реализации `6b69b84` и обученных политик; отмечена необходимость `git merge 6b69b84` для `walrus.lua`).
        - Сгенерированы все 17 индивидуальных демо-реплеев (`simulation/artifacts/demos_r8_17/demo_r8_{family,boss}_*.json`) + отчёт `r8_all_17_mechanics_report.json` (9 семейств + 8 боссов, `0` ошибок).
        - Пересобран портативный просмотрщик `simulation/dist/winter_coop_viewer_portable.zip` со всеми R8-реплеями, 3-актовыми забегами, хроникой и отчётом `r8_all_17_mechanics_report.json`.
+    10. Синхронизация ссылок (`wc-run doctor` PASS, `wc-run git sync` PASS):
+       - Подтверждён доступ к полной модульной БЗ R8 (`origin/chore/design-r8-dec30:docs/design/Winter_Coop_R8/`, вкл. `09_SIMULATION_LAB.md`) и актуальной игровой ветке `origin/feat/autonomous-dota-testing` @ **`a81123c`** (`docs/R8_COMPLIANCE_MATRIX.md`, `walrus.lua`, `modifier_wc_rescue.lua`).
+       - Обновлён `R8_FULL_MECHANICS_SYNC_AUDIT.md`; новое обучение приостановлено; слияние `a81123c` в `experiment/wc-simulation` ожидает отдельной задачи по регламенту.
     4. Индивидуальное поведение боссов и противников.
     5. Сравнительные эксперименты и обучение моделей.
     - *`R8-T2` (производительность `Stage5 seed10`) переведена во второстепенные: заниматься только если реально тормозит эксперименты, не тратить ресурсы ради формального лимита `120 с`.*

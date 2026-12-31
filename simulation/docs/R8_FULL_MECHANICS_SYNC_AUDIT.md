@@ -1,9 +1,11 @@
 # Winter Coop R8 — Полная сверка симулируемых механик с базой `6b69b84`
 
 - **Дата:** 2026-12-31
-- **Ветка Lab:** `experiment/wc-simulation` (HEAD `ed9c462`, игровая база внутри ветки: `Pkg9-Dec28` `d58e54fd` + патч §§3–5.1)
-- **Актуальная игровая ветка основной команды:** `origin/feat/autonomous-dota-testing` @ **`6b69b84`** (`fix R8 audit findings`)
-- **Ключевое ограничение синхронизации:** `wc-run` не предоставляет `git merge`, а тест изоляции `isolation_no_main_game_edits` запрещает ручное редактирование `winter/` вне белого списка; для переноса `winter/encounters/walrus.lua` и 30 обновлённых файлов `6b69b84` в `experiment/wc-simulation` требуется авторизованный `git merge 6b69b84` в ветку лаборатории (без слияния обратно в игровую ветку).
+- **Ветка Lab:** `experiment/wc-simulation` (HEAD `1946bb4`, игровая база внутри ветки: `Pkg9-Dec28` `d58e54fd` + патч §§3–5.1)
+- **Синхронизированные ссылки (`wc-run git sync`, без изменения HEAD/рабочих файлов):**
+  - Модульная база знаний R8: `origin/chore/design-r8-dec30:docs/design/Winter_Coop_R8/` (вкл. `09_SIMULATION_LAB.md`, `04_ENCOUNTERS/07_walrus.md`, `05_BOSSES/01..08`, `03_HEROES/*.md`)
+  - Актуальная игровая ветка основной команды: `origin/feat/autonomous-dota-testing` @ **`a81123c`** (`feat-lich-g2-cocoon-and-r8-compliance-matrix`, поверх `6b69b84`, добавляет `docs/R8_COMPLIANCE_MATRIX.md` и `winter/modifier_wc_rescue.lua`)
+- **Ключевое ограничение синхронизации:** по регламенту `wc-run` слияние и перенос игровых механик (`git merge a81123c` в `experiment/wc-simulation`) требуют отдельной задачи, а тест изоляции `isolation_no_main_game_edits` запрещает ручное редактирование `winter/`. После авторизованного слияния `a81123c` в `experiment/wc-simulation` симулятор сразу переключится на `walrus.lua` (сохранив `meepo` как отложенный), `modifier_wc_rescue.lua`, `wcUntameable=true` на Эйдолонах/генераторах/копиях и запрет экстренного спасения на финальном боссе (`80cc7bb`), после чего будет выполнен повторный прогон `generate_r8_all_17_demos.py` и пересборка просмотрщика через `wc-run artifact-start`.
 
 ---
 
