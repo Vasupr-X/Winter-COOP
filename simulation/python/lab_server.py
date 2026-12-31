@@ -157,6 +157,7 @@ def _human_policy_label(stem: str) -> str:
         "exported_hero_policy_gen2": "Allied Heroes Gen-2 44-D (exported_hero_policy_gen2)",
         "exported_hero_policy_gen3": "Allied Heroes Gen-3 55-D (exported_hero_policy_gen3)",
         "exported_hero_policy_pkg9_v1": "Allied Heroes Pkg9 v1 55-D (exported_hero_policy_pkg9_v1)",
+        "exported_hero_policy_r8_boss_v1": "Allied Heroes R8 Boss v1 44-D (exported_hero_policy_r8_boss_v1)",
         "exported_director_policy": "AI Director v2 (exported_director_policy)",
         "exported_director_policy_pkg9_v1": "AI Director Pkg9 v1 (exported_director_policy_pkg9_v1)",
         "exported_boss_tactics_policy": "BossAI v1 16-D (exported_boss_tactics_policy)",

@@ -14,10 +14,10 @@
     },
     "fullstack_gen2_heroes": {
       "runs": 3,
-      "victories": 1,
+      "victories": 0,
       "wipes_total": 0,
       "mean_hero_deaths": 12.0,
-      "mean_damage_dealt": 105572.2,
+      "mean_damage_dealt": 106616.5,
       "mean_evac_ability_casts": 14.67,
       "mean_evac_ally_rescues": 376.0,
       "runtime_errors_total": 0
@@ -66,7 +66,7 @@
         "economy": 0
       },
       "runtime_errors": 0,
-      "wall_s": 39.16,
+      "wall_s": 38.51,
       "saved_replay": null
     },
     {
@@ -79,11 +79,11 @@
       "hero_deaths": 12,
       "wipes": 0,
       "enemy_kills": 20,
-      "total_damage_dealt": 109603.0,
-      "hero_damage_taken": 21867.9,
-      "abilities_cast": 178,
+      "total_damage_dealt": 109219.0,
+      "hero_damage_taken": 21382.0,
+      "abilities_cast": 170,
       "puck_orb_casts": 25,
-      "puck_jaunt_displacements": 11,
+      "puck_jaunt_displacements": 9,
       "chen_tamed_small_medium": 0,
       "chen_tamed_illegal": 0,
       "evac_count": 3,
@@ -95,13 +95,13 @@
       "evac_all_cleared_detached": true,
       "ai_decisions": {
         "horde": 1532,
-        "hero": 7778,
+        "hero": 7819,
         "director": 17,
         "greevil": 7530,
         "economy": 43
       },
       "runtime_errors": 0,
-      "wall_s": 54.51,
+      "wall_s": 48.94,
       "saved_replay": "demo_r8_act1_fullstack_ai_live_evac.json"
     },
     {
@@ -136,7 +136,7 @@
         "economy": 45
       },
       "runtime_errors": 0,
-      "wall_s": 52.79,
+      "wall_s": 45.11,
       "saved_replay": null
     },
     {
@@ -171,7 +171,7 @@
         "economy": 0
       },
       "runtime_errors": 0,
-      "wall_s": 58.72,
+      "wall_s": 46.93,
       "saved_replay": null
     },
     {
@@ -206,7 +206,7 @@
         "economy": 46
       },
       "runtime_errors": 0,
-      "wall_s": 52.02,
+      "wall_s": 56.77,
       "saved_replay": null
     },
     {
@@ -241,7 +241,7 @@
         "economy": 46
       },
       "runtime_errors": 0,
-      "wall_s": 79.4,
+      "wall_s": 60.7,
       "saved_replay": null
     },
     {
@@ -276,22 +276,22 @@
         "economy": 0
       },
       "runtime_errors": 0,
-      "wall_s": 69.74,
+      "wall_s": 58.23,
       "saved_replay": null
     },
     {
       "preset": "v4_control_burst",
       "seed": 913,
       "stack": "fullstack_gen2_heroes",
-      "outcome": "VICTORY",
-      "outcome_reason": "act1_campaign_cleared",
-      "duration_s": 276.9,
+      "outcome": "TIMEOUT",
+      "outcome_reason": "max_stage_time_180s_in_ogre_duo",
+      "duration_s": 298.1,
       "hero_deaths": 10,
       "wipes": 0,
-      "enemy_kills": 17,
-      "total_damage_dealt": 92726.5,
-      "hero_damage_taken": 12007.6,
-      "abilities_cast": 192,
+      "enemy_kills": 15,
+      "total_damage_dealt": 96243.5,
+      "hero_damage_taken": 13247.6,
+      "abilities_cast": 206,
       "puck_orb_casts": 0,
       "puck_jaunt_displacements": 0,
       "chen_tamed_small_medium": 3,
@@ -305,13 +305,13 @@
       "evac_all_cleared_detached": true,
       "ai_decisions": {
         "horde": 1443,
-        "hero": 5399,
+        "hero": 6078,
         "director": 17,
         "greevil": 5736,
         "economy": 46
       },
       "runtime_errors": 0,
-      "wall_s": 57.22,
+      "wall_s": 45.58,
       "saved_replay": null
     },
     {
@@ -346,7 +346,7 @@
         "economy": 41
       },
       "runtime_errors": 0,
-      "wall_s": 51.37,
+      "wall_s": 50.39,
       "saved_replay": null
     }
   ],
