@@ -230,6 +230,7 @@ function NPCs.getRestNpcsForStage(normalIndex, act)
  local list = { "merchants", "old_year", "oracle" }
  if normalIndex == 1 or normalIndex == 4 or normalIndex == 7 then
   list[#list + 1] = "mephistopheles"
+  NPCs.state.mephistoOffers = {}
  end
  if normalIndex == 2 or normalIndex == 5 or normalIndex == 8 then
   list[#list + 1] = "master"
@@ -401,6 +402,7 @@ function NPCs.useMasterService(playerId, serviceId, opts)
   table.remove(item.sockets, sockIdx)
  elseif serviceId == "extract" then
   if not item or not item.sockets or not item.sockets[sockIdx] then return false, "no_socket", cost end
+  if item.sockets[sockIdx].kind ~= "snowflake" then return false, "cannot_extract_negative", cost end
   local extracted = table.remove(item.sockets, sockIdx)
   if playerId ~= nil and extracted.kind == "snowflake" and type(Snowflakes.addToStash) == "function" then
    local stRec, stErr = Snowflakes.addToStash(playerId, extracted)
@@ -551,6 +553,8 @@ function NPCs.escrowMasterItem(playerId, itemUid, hero, opts)
  if not item then return false, "no_item", 0 end
  if item._inEscrow then return false, "already_escrowed", 0 end
  if item.missingSince ~= nil then return false, "item_not_in_inventory", 0 end
+ local maxSocks = math.max(1, math.floor(tonumber(item.maxSockets) or 1))
+ if #(item.sockets or {}) >= maxSocks then return false, "socket_limit", 0 end
  local cost = NPCs.MASTER_SERVICES.fill.cost or 800
  if validHero and hero.GetGold then
   if (tonumber(hero:GetGold()) or 0) < cost then
@@ -598,6 +602,7 @@ function NPCs.escrowMasterItem(playerId, itemUid, hero, opts)
  NPCs.state.masterEscrow[playerId][#NPCs.state.masterEscrow[playerId] + 1] = entry
  inv[itemUid] = nil
  if validHero then
+  if type(Snowflakes.applyToHero) == "function" then pcall(Snowflakes.applyToHero, playerId, hero) end
   safePlayFx(NPCs.ASSETS.particles.tinkerRearm, hero)
   safePlaySound("Hero_Tinker.LaserImpact", hero)
  end
@@ -1547,7 +1552,6 @@ end
 
 function NPCs.startOgreTrial(ogreUnit, now)
  local t = now or getTime()
- NPCs.state.ogreSwapUsed = {}
  if isEntValid(ogreUnit) and ogreUnit.FindModifierByName then
   local mod = ogreUnit:FindModifierByName("modifier_wc_npc_interactable")
   if mod and mod.SetStackCount then pcall(mod.SetStackCount, mod, 1) end

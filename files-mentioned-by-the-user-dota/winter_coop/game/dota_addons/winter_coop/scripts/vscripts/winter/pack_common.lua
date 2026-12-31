@@ -23,9 +23,9 @@ function X.precache(ctx)
  for _,p in pairs(X.models) do PrecacheResource("model",p,ctx) end
  for _,k in ipairs({"techies","sven","primal_beast"}) do PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx) end
 end
-function X.valid(u) return u and not u:IsNull() end
-function X.live(u) return X.valid(u) and u:IsAlive() end
-function X.ordinary(u) return u and u.winterFoe and not (u.captain or u.elite or u.wcUntameable or BossImmunity.isBoss(u) or u:IsRealHero() or u:IsAncient()) end
+function X.valid(u) return u and (not u.IsNull or not u:IsNull()) end
+function X.live(u) return X.valid(u) and (not u.IsAlive or u:IsAlive()) end
+function X.ordinary(u) return X.live(u) and u.winterFoe and not (u.captain or u.elite or u.wcUntameable or BossImmunity.isBoss(u) or u:IsRealHero() or u:IsAncient()) end
 function X.all(h,p,r,both)
  return FindUnitsInRadius(h:GetTeamNumber(),p,nil,r,both and DOTA_UNIT_TARGET_TEAM_BOTH or DOTA_UNIT_TARGET_TEAM_ENEMY,
  DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_CLOSEST,false)

@@ -114,11 +114,17 @@ end
 function v:OnDestroy()
  if not IsServer() then return end
  for a in pairs(self.saved or {}) do if X.valid(a) then a:SetActivated(true) end end
+ local h=self:GetParent()
+ local m=X.valid(h) and h.FindModifierByName and h:FindModifierByName("modifier_winter_gifts")
+ if m then m.vow=false end
  local a=self:GetAbility()
  if X.valid(a) and a:GetToggleState() then a:ToggleAbility() end
 end
 function S.sync(m,e,h,on)
- if on[2]==0 then h:RemoveModifierByName("modifier_wc_vow") end
+ if on[2]==0 then
+  m.vow=false
+  h:RemoveModifierByName("modifier_wc_vow")
+ end
  local a=R.swap(m,"vow",on[2]==1)
  local o=h:FindAbilityByName("silencer_glaives_of_wisdom")
  if a and o and a:GetLevel()>o:GetLevel() then o:SetLevel(a:GetLevel()) end

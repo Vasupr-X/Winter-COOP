@@ -287,7 +287,7 @@ function E.findOpposingHeroes(teamNum,origin,maxRange)
  local EM=E.getEM()
  if EM and EM.team then
   for _,h in pairs(EM.team) do
-   if E.isAlive(h) and (not h.GetTeamNumber or h:GetTeamNumber()~=teamNum) then
+   if E.isAlive(h) and (not h.GetTeamNumber or h:GetTeamNumber()~=teamNum) and not (h.IsInvulnerable and h:IsInvulnerable()) and not (h.IsOutOfGame and h:IsOutOfGame()) then
     if not origin or not maxRange or E.dist2D(origin,E.getPos(h))<=maxRange then
      seen[h]=true
      out[#out+1]=h

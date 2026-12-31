@@ -49,13 +49,16 @@ local function shield(h)
  if not a then print("[WC] shield unavailable "..k) return end
  a:SetHidden(true) a:SetLevel(math.max(1,a:GetMaxLevel()))
  h:SetCursorPosition(h:GetAbsOrigin()) h:SetCursorCastTarget(h)
- a:OnSpellStart()
+ pcall(function() a:OnSpellStart() end)
  X.log("SHIELD",h,h,k)
 end
 R.mod("shadow",nil,{[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_COMMAND_RESTRICTED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_INVISIBLE]=true})
 local function meld(u)
+ if not X.live(u) or (u.IsStunned and u:IsStunned()) or (u.IsHexed and u:IsHexed()) or (u.IsSilenced and u:IsSilenced()) then return end
  local a=u:FindAbilityByName("templar_assassin_meld")
- if a and not u:HasModifier("modifier_templar_assassin_meld") then a:OnSpellStart() end
+ if a and (not a.IsNull or not a:IsNull()) and not u:HasModifier("modifier_templar_assassin_meld") then
+  pcall(function() a:OnSpellStart() end)
+ end
 end
 local function clone(m,h)
  local list=m.images or {} m.images=list
@@ -79,7 +82,7 @@ function A.cast(m,e,h,on)
  local k=e.ability:GetAbilityName()
  if k=="templar_assassin_refraction" then
   adjustNativeCooldown(h,e.ability,"templar_assassin_3")
-  if on[1]==1 then X.timer(h,.02,function() if X.live(h) then shield(h) end end) end
+  if on[1]==1 then X.timer(h,.02,function() if X.live(h) and (not m.on or m.on[1]==1) then shield(h) end end) end
  elseif k=="templar_assassin_meld" then
   adjustNativeCooldown(h,e.ability,"templar_assassin_7")
   m.meld=true
@@ -95,7 +98,7 @@ function A.attack(m,e,h,on)
  if not m.meld or on[2]==0 then return end
  m.meld=nil
  for _,u in ipairs(m.images or {}) do
-  if X.live(u) then
+  if X.live(u) and not (u.IsStunned and u:IsStunned()) and not (u.IsHexed and u:IsHexed()) and not (u.IsDisarmed and u:IsDisarmed()) then
    local targets={}
    R.foes(u,u:GetAbsOrigin(),u:Script_GetAttackRange(),function(v) if not v:IsAttackImmune() then table.insert(targets,v) end end)
    if #targets>0 then
@@ -103,7 +106,7 @@ function A.attack(m,e,h,on)
     u:FaceTowards(v:GetAbsOrigin()) u:StartGesture(ACT_DOTA_ATTACK)
     u:PerformAttack(v,true,true,true,false,true,false,false)
     X.log("MELD_SHOT",u,v)
-    X.timer(h,.35,function() if X.live(u) then meld(u) end end)
+    X.timer(h,.35,function() if X.live(u) and (not m.on or m.on[2]==1) then meld(u) end end)
    end
   end
  end

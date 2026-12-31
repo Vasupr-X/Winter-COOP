@@ -368,6 +368,9 @@ end
 -- Pinecone (§2.9): ONCE per lifetime launches a non-homing fixed-direction linear pinecone bouncing until first miss.
 function Forest.castPineconeBounce(caster,initialHero,ignoreOnceFlag)
  if not E.isAlive(caster) then return false,"Шишка мертва" end
+ if (caster.IsStunned and caster:IsStunned()) or (caster.IsHexed and caster:IsHexed()) or (caster.IsSilenced and caster:IsSilenced()) then
+  return false,"Шишка под контролем"
+ end
  if caster.wcPineconeShotUsed and not ignoreOnceFlag then
   return false,"Шишка уже использовала свой одноразовый бросок"
  end

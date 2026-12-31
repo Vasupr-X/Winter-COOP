@@ -461,20 +461,22 @@ local function run()
   assert(runner.wcMineChainHops == 6 and countPinballLogs(runner) == 6, "3a: hop 7 mid-flight must be capped at maxChainHops=6")
   assert(not mods[6]:IsNull() and runner:FindModifierByName("modifier_wc_flight") == mods[6], "3a: hop 6 modifier must stay intact when hop 7 is blocked")
 
-  -- Let hop 6 land cleanly -> state resets cleanly, then fresh mine 8 can launch again.
+  -- Let hop 6 land cleanly -> active flight clears, while hop cap holds until the 4.0s window expires.
   mock.advance(0.8)
   assert(runner.wcMinePinballActive == false, "3a: clean landing must clear wcMinePinballActive")
   assert(runner.wcMineFlightMod == nil, "3a: clean landing must clear wcMineFlightMod")
-  assert(runner.wcMineChainHops == 0 and runner.wcMineHops == 0, "3a: clean landing must reset hop counters")
+  assert(runner.wcMineChainHops == 6 and runner.wcMineHops == 6, "3a: clean landing must preserve hop cap during reset window")
   assert(not runner:HasModifier("modifier_wc_flight"), "3a: clean landing must remove modifier_wc_flight")
 
+  -- After the 4.0s reset window expires, fresh mine 8 can launch a new chain at hop 1.
+  mock.advance(3.5)
   local landPos = runner:GetAbsOrigin()
   local mine8 = mock.makeUnit({ name = "npc_dota_techies_land_mine", x = landPos.x - 40, y = landPos.y, team = 2, owner = h, ownerID = 0, register = false })
   W.observe(mine8)
   mine8._alive = false
   mine8._null = true
   W.tick(giftMod, nil, h, on)
-  assert(runner.wcMinePinballActive == true and runner.wcMineChainHops == 1 and countPinballLogs(runner) == 7, "3a: fresh mine after clean landing must start a new chain at hop 1")
+  assert(runner.wcMinePinballActive == true and runner.wcMineChainHops == 1 and countPinballLogs(runner) == 7, "3a: fresh mine after reset window must start a new chain at hop 1")
 
   -- 3b. Foreign (non-pinball) modifier_wc_flight must NOT be overwritten.
   resetScenario()

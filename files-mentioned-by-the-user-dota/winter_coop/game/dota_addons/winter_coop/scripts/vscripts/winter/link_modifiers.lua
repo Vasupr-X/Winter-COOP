@@ -117,6 +117,11 @@ function LinkModifiers.registerAll()
  reg("modifier_wc_ogre_cold_embrace", "winter/bosses/ogre_duo_modifiers", motionNone)
 
  -- Treant Protector boss modifiers (Client-VM safe via wc_treant)
+ reg("modifier_wc_treant_guise", "wc_treant", motionNone)
+ reg("modifier_wc_treant_ambush_root", "wc_treant", motionNone)
+ reg("modifier_wc_treant_living_armor", "wc_treant", motionNone)
+ reg("modifier_wc_treant_enchanted_tree", "wc_treant", motionNone)
+ reg("modifier_wc_treant_vine_slow", "wc_treant", motionNone)
  reg("modifier_wc_treant_leech_seed", "wc_treant", motionNone)
 
  -- R6/R7 boss modifiers in wc_bosses_extra (Jakiro, Razor, AA, Enigma, ET)

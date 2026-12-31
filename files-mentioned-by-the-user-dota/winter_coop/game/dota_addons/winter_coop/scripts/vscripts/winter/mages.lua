@@ -46,14 +46,17 @@ function S.tick(m,e,h)
   if u.winterFoe then
    local effects={}
    for _,b in ipairs(u:FindAllModifiers()) do
-    if b:GetCaster()==h and (b:GetName():find("^modifier_silencer_") and b:IsDebuff() or b:GetName()=="modifier_winter_mute") then
+    if X.valid(b) and b:GetCaster()==h and (b:GetName():find("^modifier_silencer_") and b:IsDebuff() or b:GetName()=="modifier_winter_mute") then
      local a=b:GetAbility()
-     effects[a and a:GetAbilityName() or b:GetName()]=true
+     effects[(a and (not a.IsNull or not a:IsNull())) and a:GetAbilityName() or b:GetName()]=true
     end
    end
    if m.words and m.words[u] then effects.silencer_last_word=true end
    local n=0 for _ in pairs(effects) do n=n+1 end
-   if n>0 then R.buff(h,u,"suppress",.32):SetStackCount(n) end
+   if n>0 then
+    local sb=R.buff(h,u,"suppress",.32)
+    if sb then sb:SetStackCount(n) end
+   end
   end
  end
 end
@@ -310,8 +313,11 @@ local phaseSkill=R.skill("phase","puck_phase_shift",function(m,a,o,h)
  R.foes(h,h:GetAbsOrigin(),550+sfStat(h,"puck_10"),function(v)
   if not BossImmunity.isBoss(v) then
    local p=v:GetAbsOrigin()
-   units[v]={b=R.buff(h,v,"exile",d+.1,a),p=p,noDraw=true}
-   ProjectileManager:ProjectileDodge(v) v:AddNoDraw() X.pop("rift",p,110)
+   local exMod=R.buff(h,v,"exile",d+.1,a)
+   if exMod then
+    units[v]={b=exMod,p=p,noDraw=true}
+    ProjectileManager:ProjectileDodge(v) v:AddNoDraw() X.pop("rift",p,110)
+   end
   end
  end)
  X.timer(h,d,function() end,function()
@@ -473,6 +479,7 @@ end
 R.mod("leashP",nil,{[MODIFIER_STATE_TETHERED]=true})
 local anchorAb=R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
  if not o then return end
+ if m.coil then cleanupCoil(m,m.coil) end
  local c={o=o,origin=p,p=p,t=X.now()+o:GetSpecialValueFor("coil_duration")+sfStat(h,"puck_13"),links={},seen={},epoch=X.epoch}
  m.coil=c c.id=X.particle("coil",p)
  h:EmitSound("Hero_Puck.Dream_Coil")

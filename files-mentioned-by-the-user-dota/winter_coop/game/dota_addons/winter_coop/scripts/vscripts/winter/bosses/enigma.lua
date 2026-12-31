@@ -264,6 +264,7 @@ function Enigma.spawnEidolon(mgr, st, pos, greater, tier)
  if not e or e:IsNull() then return nil end
  local resolvedTier = greater and math.min(Enigma.CFG.maxMergeTier, math.max(1, tonumber(tier) or 1)) or 0
  e.winterFoe = true
+ e.wcUntameable = true
  e.wc = greater and "greater_eidolon" or "eidolon"
  e.wcGreater = greater == true
  e.wcMergeTier = resolvedTier

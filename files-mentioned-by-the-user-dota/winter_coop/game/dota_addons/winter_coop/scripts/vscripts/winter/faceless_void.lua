@@ -157,8 +157,13 @@ function R.settle(h,id,s)
  local n=math.min(b.debt,h:GetGold())
  if n>0 then h:SpendGold(n,DOTA_ModifyGold_Unspecified) end
  if n<b.debt then
-  if run.hearts(s,id)>0 then s.lives[id]=run.hearts(s,id)-1
-  else b.scars=b.scars+1 R.buff(h,h,"scar",-1):SetStackCount(b.scars) end
+  if run.hearts(s,id)>0 then
+   if run.setHearts then run.setHearts(s,id,run.hearts(s,id)-1) else s.lives[id]=run.hearts(s,id)-1 end
+  else
+   b.scars=b.scars+1
+   local sm=R.buff(h,h,"scar",-1)
+   if sm then sm:SetStackCount(b.scars) end
+  end
  end
  b.debt=nil X.log("REPAY",h,nil,n,b.scars)
  local u=image(h,h:GetAbsOrigin()+Vector(120,0,0),.8)
@@ -166,12 +171,20 @@ function R.settle(h,id,s)
  X.pop("cut",nil,nil,h)
 end
 local dilate=R.mod("dilate",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
-function dilate:GetModifierMoveSpeedBonus_Percentage() return self:GetParent():GetTeamNumber()==self:GetCaster():GetTeamNumber() and C.speed or -C.speed end
+function dilate:IsDebuff()
+ local p,c=self:GetParent(),self:GetCaster()
+ return X.valid(p) and X.valid(c) and p:GetTeamNumber()~=c:GetTeamNumber()
+end
+function dilate:GetModifierMoveSpeedBonus_Percentage()
+ local p,c=self:GetParent(),self:GetCaster()
+ if not X.valid(p) or not X.valid(c) then return 0 end
+ return p:GetTeamNumber()==c:GetTeamNumber() and C.speed or -C.speed
+end
 R.skill("dilate","faceless_void_time_dilation",function(m,a,o,h)
  local p=h:GetAbsOrigin() local r=(o and R.val(o,"radius",775) or 775)+sfStat(h,"faceless_void_6")
  X.ring(h,p,r,.5)
  for _,v in ipairs(X.all(h,p,r,true)) do
-  local bad=v.winterFoe==true
+  local bad=(v.winterFoe==true) and (v:GetTeamNumber()~=h:GetTeamNumber())
   if bad or v:GetTeamNumber()==h:GetTeamNumber() then
    local n=0
    for _,b in ipairs(v:FindAllModifiers()) do
@@ -243,7 +256,8 @@ local zoneAb=R.skill("zone","faceless_void_chronosphere",function(m,a,o,h,u,p)
    else
     for _,mod in ipairs(v:FindAllModifiers()) do
      local src=mod:GetCaster()
-     if mod:IsDebuff() and X.live(src) and src.winterFoe and mod:GetRemainingTime()>0 and not mod:GetName():find("motion") then
+     local mname=mod:GetName()
+     if mod:IsDebuff() and X.live(src) and src.winterFoe and mod:GetRemainingTime()>0 and not mname:find("motion") and not mname:find("^modifier_wc_") and not mname:find("aura") and not (mod.IsAura and mod:IsAura()) then
       b.pending[mod:GetName()..src:entindex()]={u=src,a=mod:GetAbility(),name=mod:GetName(),life=mod:GetRemainingTime(),n=mod:GetStackCount()}
       mod:Destroy()
      end
@@ -280,24 +294,26 @@ function M.cast(m,e,h,on)
      dest=ArenaCfg.clampPointToCourt(center,dest)
     end
     u.wcPreWalkPos=Vector(p.x,p.y,p.z) -- saved for Reverse Time Walk (R7 §17.3.10)
+    u.wcWalkToken=(u.wcWalkToken or 0)+1
+    local myToken=u.wcWalkToken
     local t=X.now() local fx=X.particle("walk7",nil,nil,u)
-    m.walkFx[fx]=true
+    if fx then m.walkFx[fx]=true end
     X.timer(h,0,function()
-     if (m.walkGen or 0)~=walkGen or not X.live(u) then return end
+     if (m.walkGen or 0)~=walkGen or u.wcWalkToken~=myToken or not X.live(u) then return end
      local f=math.min(1,(X.now()-t)/.38)
      u:SetAbsOrigin(p+(dest-p)*f+Vector(0,0,360*f*(1-f)))
      if f<1 then return .02 end
      FindClearSpaceForUnit(u,dest,true)
-     if h:HasScepter() then
+     if X.live(h) and h:HasScepter() and not (h.PassivesDisabled and h:PassivesDisabled()) then
       local a=h:FindAbilityByName("faceless_void_time_lock")
-      if a and (not a.GetLevel or a:GetLevel()>0) then
+      if a and (not a.IsNull or not a:IsNull()) and (not a.GetLevel or a:GetLevel()>0) then
        local dmg=(h:GetAverageTrueAttackDamage(nil)+a:GetSpecialValueFor("bonus_damage")+sfStat(h,"faceless_void_9"))*C.landing
        local stunDur=a:GetSpecialValueFor("duration")
        if not stunDur or stunDur<=0 then stunDur=0.5 end
-       local rad=e.ability and R.val(e.ability,"radius",325) or 325
+       local rad=(e.ability and (not e.ability.IsNull or not e.ability:IsNull())) and R.val(e.ability,"radius",325) or 325
        if rad<=0 then rad=325 end
        for _,v in ipairs(X.all(h,dest,rad)) do
-        if v.winterFoe and X.live(v) then
+        if v.winterFoe and X.live(v) and not (v.IsInvulnerable and v:IsInvulnerable()) and not (v.IsOutOfGame and v:IsOutOfGame()) then
          if not BossImmunity.isBoss(v) then
           v:AddNewModifier(h,a,"modifier_stunned",{duration=stunDur})
          end
@@ -307,7 +323,7 @@ function M.cast(m,e,h,on)
       end
      end
     end,function()
-     if m.walkFx and m.walkFx[fx] then m.walkFx[fx]=nil X.cut(fx) end
+     if fx and m.walkFx and m.walkFx[fx] then m.walkFx[fx]=nil X.cut(fx) end
     end)
    end
   end
@@ -315,8 +331,10 @@ function M.cast(m,e,h,on)
   -- R7 §17.3.10: Reverse Time Walk returns EXISTING copies to their pre-walk positions without spawning new ones or resetting lifetime!
   for _,u in ipairs(m.past or {}) do
    if X.live(u) and u.wcPreWalkPos then
+    u.wcWalkToken=(u.wcWalkToken or 0)+1
     FindClearSpaceForUnit(u,u.wcPreWalkPos,true)
     X.pop("walk7",u.wcPreWalkPos,120)
+    u.wcPreWalkPos=nil
    end
   end
  end

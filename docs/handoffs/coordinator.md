@@ -142,3 +142,41 @@
   1. Оставшиеся находки `Ogre Duo` (`d767b4b4...`): реальное ускорение scripted `smash` при ярости (`+60 AS`), проверка stun/freeze на windup и `ice_projectile` в `dev.lua`/TestTools + `L3` проверка VFX.
   2. Вертикальный срез **Моржогров** (`04_ENCOUNTERS/07_walrus.md`, замена `meepo` в активной девятке с сохранением модулей Meepo как отложенных).
   3. Выравнивание белого списка 13 целей **Chen** (`03_HEROES/chen.md`) и параллельные треки 18 героев / остальных боссов / зеркального финала.
+
+---
+
+## 9. Полный R8-аудит и P0/P1 исправления (2026-12-31 — все 18 героев, 7 боссов, 9 стычек, игровые системы)
+
+- **Базовый опубликованный HEAD:** `15b1b1f8368cbfc9186bcd5607b3779b11d1357c` (`feat/autonomous-dota-testing`, включая фикс `80cc7bb` — экстренное спасение 1/забег не действует в Mirror Copies финале, и `15b1b1f` — убрано необоснованное прерывание Drow G3 по Silence).
+- **Блокер публикации (headless permission):**
+  - Команда `/home/agy/wc/access/wc-run git commit -m "..."` отклоняется `permission check failed for unsandboxed ...: user denied permission to run command`.
+  - Предложено владельцу точечное расширение `permissions.allow` в `settings.json`: `"Bash(/home/agy/wc/access/wc-run git commit -m *)"`.
+- **Завершённые независимые аудиты (`wc-reviewer`) и применённые P0/P1 фиксы в рабочем дереве:**
+  1. **Wave 2 героев (Lycan, Earth Spirit, Bounty Hunter, Templar Assassin — проверено `task-1017`: `L1=PASS 11/0/1`, `L2=PASS 99/0/1`):**
+     - `second_lycan.lua`: `X.valid(currentTarget)` в `selectRageTarget`, `ability:EndCooldown()` при `lock_failed`.
+     - `earth_spirit.lua`: защита от двойного `X.cut` в `clearMagnet`/таймере, `local started=X.arc(...)` против утечки `pullFx`, `wc_sven_storm_bolt` + `magnets[magnet]==field` в `R.intercept`, `rock_distance<=0` fallback.
+     - `hunter.lua`: `record=e.record` в `B.start`, `PassivesDisabled()` guard в `B.landed` (Break на Jinada), `IsInvulnerable()`/`IsOutOfGame()` и nil-guard `o` в `impact()`.
+     - `assassin.lua`: `pcall` на `OnSpellStart`, `IsStunned`/`IsHexed`/`IsSilenced`/`IsDisarmed` guards в `meld`/`A.attack`, `(not m.on or m.on[...]==1)` в таймерах `A.cast`/`A.attack`.
+  2. **Wave 3 героев (Faceless Void, Silencer, Puck, Lich — проверено `task-1055`/`task-1063`: `L1=PASS 11/0/1`, `L2=PASS 99/0/1`):**
+     - `faceless_void.lua`: null-caster guard и `IsDebuff()` в `modifier_wc_dilate`, team-check в `wc_dilate` (фикс self-damage в дуэлях), `u.wcWalkToken` против конфликта Reverse Time Walk с активным таймером, пропуск `modifier_wc_*` и аур в Time Zone, nil-guard `scar` и `run.setHearts` в `R.settle`.
+     - `modes.lua` + `mages.lua`: сброс `m.vow=false` в `v:OnDestroy()` и `S.sync`, nil-guard `R.buff("suppress")` в `S.tick`, проверка `exMod` перед `AddNoDraw`/`ProjectileDodge` в `wc_phase`, `cleanupCoil` перед перекастом Dream Coil.
+     - `second_lich.lua`: nil-guards `o`/`u` и `slot.replacement`, защита от повторного `motionMod:Destroy()`, `L.finish(h,"recast")` при перекасте `wc_orbit`.
+  3. **Wave 4 героев (Techies, Brewmaster, Io, Batrider, Chen):**
+     - `waves.lua` + `pack_tech.lua`: сохранение `wcMineChainHops` (не сбрасывать на каждом приземлении), `IsMagicImmune()` на врагах для Proximity Mines, `IsNull`/`IsHidden`/`IsHexed` guards в `B.jump`. *(Примечание: удаление сброса `wcMineChainHops=0` в `waves.lua:389` вызывает 1 FAIL в `tools/mock_dota_smoke.lua` — не подгоняем игровую логику под мок-тест, требуется проверка/обновление самого теста).*
+     - `support.lua` + `potions.lua` + `mirror_copies.lua`: nil-guard `R.buff("drunk")` в `B.tick`, сброс `m.mistake=nil` в `B.start`, `pcall` вокруг `m.double`, пропуск `IsOutOfGame`/`IsInvulnerable` для зелий и `stepPortals`, разрыв Io Tether при смене команды, `tonumber(dealt) or 0` в Shard-луче, Shard `unlimited_stacks` + `7s` fallback в масляной луже Batrider, `IsInvulnerable`/`IsOutOfGame` guard на `flightfire` stacks, маппинг 4 `wc_brew_*` и исключение `wc_jaunt`/`wc_lasso_release` в `mirror_copies.lua`.
+     - `pack_common.lua` + `chen.lua`: безопасные `X.valid`/`X.live` для объектов без `IsNull`/`IsAlive`, `X.live(u)` в `X.ordinary`, очистка `m.bless` при смерти Chen, nil-guard `R.buff("flock")` и `M.status`.
+  4. **Боссы (Treant Protector, Ancient Apparition, Elder Titan, Enigma, Jakiro, Razor):**
+     - `link_modifiers.lua`: Client-VM регистрация всех 6 модификаторов Treant.
+     - `ancient_apparition.lua`: `sm.wcUntameable=true` для снеговика, CP1 радиуса Ice Vortex, отслеживание/очистка `crystalNovaFx`.
+     - `titan_spirit.lua` + `titan_modifiers.lua`: `live(h)` перед `h:GetAbsOrigin()` в `Spirit.finishStomp`, `IsServer()`/null/alive guards в `modifier_wc_et_fall`.
+     - `enigma.lua`: `e.wcUntameable=true` для Эйдолонов.
+     - `jakiro.lua`: `st.diveActive` guard в `castSweepingDualBreath`, сброс `wcBusy` при неуспешном переходе, nil-guard `CreateUnitByName`.
+     - `razor.lua`: `g.wcUntameable=true` для генераторов, `cleanupEntity=false` в `objects:registerObject`, `st.recoveryActive` guard в `castArcLightning`.
+  5. **Обычные стычки и игровые системы:**
+     - `encounters/common.lua` + `encounters/trolls.lua`: фильтр `IsInvulnerable`/`IsOutOfGame` в `findOpposingHeroes`, отмена Voodoo при `healer.wcTamed`.
+     - `addon_game_mode.lua` + `npcs.lua`: `IsNull()` guards в `tick()`, сброс `h.deathPlace=nil` при респавнах, ограничение `R.wipe` фазой `s.phase=="fight"`, заморозка `bm.brewAt` в `freezeRest`, очистка триалов/NPC перед дуэлями, запрет `extract` негативных сокетов, удаление сброса `ogreSwapUsed` в `startOgreTrial`.
+- **Верификация текущего рабочего дерева (`task-1254`):**
+  - `L1_STATIC`: **PASS** (`11 PASS, 0 FAIL, 1 WARN`, `L1_MODIFIER_API_CONTRACT PASS` на 218 Lua-файлах).
+  - `L2_MOCK_LUA`: **PASS** (`99 PASS, 0 FAIL, 1 WARN`) — закрыты оба блокера финального Red-Team ревью (`af633790...`): исправлена сигнатура `Driver.think` в `ancient_apparition.lua`, добавлен откат `wcMineHopResetAt` в `waves.lua` и обновлён `check_techies_pinball.lua` под проверку 4.0s окна сброса.
+  - `L3_ENGINE_TECH`: **NOT RUN** для нового батча (требует живой Dota 2 / VPK).
+  - `L4_AUTHOR_PLAYTEST`: **OPEN** (личная приёмка владельца).

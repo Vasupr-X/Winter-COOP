@@ -286,7 +286,10 @@ local function tick()
     end
    end
    for _,hero in pairs(team) do
-    if not hero:IsAlive() then hero:RespawnHero(false,false) end
+    if hero and (not hero.IsNull or not hero:IsNull()) and not hero:IsAlive() then
+     hero.deathPlace=nil
+     hero:RespawnHero(false,false)
+    end
    end
    if s.phase=="rest" then refreshRestShops() end
   end
@@ -297,6 +300,7 @@ local function tick()
  if s.phase=="lobby" then s.ready=H.tick(team,participants,t) if H.open then Campaign.buildCampaign() s.campaign=true s.phase="prepare" s.untilTime=t+R.config.prepare end hud(t,0,participants) tickOldYear(t) return 0.1 end
  local alive=0
  for id,h in pairs(team) do
+  if h and (not h.IsNull or not h:IsNull()) then
   if not h:IsAlive() and not h:IsReincarnating() then
    if not s.dead[id] then
     local room=s.returning and Evac.state.safeRoom
@@ -318,6 +322,7 @@ local function tick()
    if h:IsAlive() and s.dead[id] and h.deathPlace then FindClearSpaceForUnit(h,h.deathPlace,true) h:SetHealth(h:GetMaxHealth()) h:SetMana(h:GetMaxMana()) h.deathPlace=nil end
    R.up(s,id) alive=alive+1
   end
+  end
  end
  local left=0
  if s.phase=="test_idle" then hud(t,0,alive) tickOldYear(t) return 0.1
@@ -325,7 +330,7 @@ local function tick()
   Encounters:abort("test_wipe")
   s.phase="test_idle" s.testBoss=nil s.untilTime=nil
   hud(t,0,alive) tickOldYear(t) return 0.1
- elseif R.wipe(s,alive) then
+ elseif s.phase=="fight" and R.wipe(s,alive) then
   local ids={}
   for id in pairs(team) do ids[#ids+1]=id end
   local isFinalStage=s.campaign and Campaign.isFinalBossStage(Campaign.currentStage())
@@ -344,12 +349,15 @@ local function tick()
   Encounters:abort("wipe")
   if rescued then
    for id,h in pairs(team) do
-    local cost=Economy.CFG.heartCost
-    spendGoldSafe(h,cost)
-    h.deathPlace=nil
-    h:RespawnHero(false,false)
-    FindClearSpaceForUnit(h,H.pads[id%4+1].v,true)
-    pcall(function() require("winter.roster").settle(h,id,s) end)
+    if h and (not h.IsNull or not h:IsNull()) then
+     local cost=Economy.CFG.heartCost
+     spendGoldSafe(h,cost)
+     h.deathPlace=nil
+     h:RespawnHero(false,false)
+     local pad=H.pads and H.pads[id%4+1]
+     if pad and pad.v then FindClearSpaceForUnit(h,pad.v,true) end
+     pcall(function() require("winter.roster").settle(h,id,s) end)
+    end
    end
    if s.campaign then advanceCampaign(t,true) else s.phase="test_idle" end
   elseif s.campaign then
@@ -418,7 +426,8 @@ local function tick()
      pcall(NPCs.oracleOnFightComplete)
     end
     for id,h in pairs(team) do
-     if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
+     if h and (not h.IsNull or not h:IsNull()) then
+     if not h:IsAlive() then h.deathPlace=nil h:RespawnHero(false,false) R.up(s,id) end
      reconcilePlayerInventory(id)
      local yDelta=NPCs.yaykinSettle(id,wasBoss,h)
      if yDelta and yDelta>0 then
@@ -440,6 +449,7 @@ local function tick()
      if not okShop then print("[WC] WARN generateShop player="..tostring(id).." "..tostring(shopErr)) end
      pcall(Snowflakes.applyToHero,id,h)
      require("winter.roster").settle(h,id,s)
+     end
     end
     if not Mode.isTest() and s.phase=="rest" then
      local stageNpcs=(NPCs.state and NPCs.state.activeRestNpcs and #NPCs.state.activeRestNpcs>0) and NPCs.state.activeRestNpcs or NPCs.getRestNpcsForStage(Campaign.state.normalIndex or s.round or 1,s.act or 1)
@@ -460,6 +470,7 @@ local function tick()
  elseif s.phase=="rest" and t<s.untilTime then
   local used={} local count=0
   for _,h in pairs(team) do
+   if h and (not h.IsNull or not h:IsNull()) then
    if Mode.cfg().freezeRest then
     h:AddNewModifier(h,nil,"modifier_wc_rest",{duration=.35})
    end
@@ -473,6 +484,8 @@ local function tick()
     local pid=h.GetPlayerOwnerID and h:GetPlayerOwnerID()
     local bm=pid~=nil and G and G.mods and G.mods[pid]
     if bm and bm.brewCycleCdUntil and bm.brewCycleCdUntil>t then bm.brewCycleCdUntil=bm.brewCycleCdUntil+restDt end
+    if bm and bm.brewAt and bm.brewAt>t then bm.brewAt=bm.brewAt+restDt end
+   end
    end
   end
   s.restTick=t
@@ -488,6 +501,8 @@ local function tick()
    stage=advanceCampaign(t,false)
   end
   if stage and stage.kind=="duels" then
+   pcall(NPCs.cleanupAllTrials)
+   if not Mode.isTest() then pcall(H.cleanupRestNpcs) end
    local tournament=Duels.start(team,t,A.center)
    if tournament.active then s.tournament=true else advanceCampaign(t,false) end
    return 0.1

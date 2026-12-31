@@ -295,6 +295,7 @@ function Razor.spawnGenerators(mgr, st)
   local g = CreateUnitByName(Razor.CFG.generatorUnitName, pos, true, st.boss, st.boss, DOTA_TEAM_BADGUYS)
   if g and not g:IsNull() then
    g.winterFoe = true
+   g.wcUntameable = true
    g.wc = "razor_generator"
    g:SetMaxHealth(Razor.CFG.generatorHp)
    g:SetHealth(Razor.CFG.generatorHp)
@@ -309,6 +310,7 @@ function Razor.spawnGenerators(mgr, st)
     radius = zR,
     state = "active",
     targetable = true,
+    cleanupEntity = false,
    })
    local zfx = nil
    if ParticleManager then
@@ -465,7 +467,7 @@ end
 -- Dec 28 §3.7: Zeus Arc Lightning jumping across living generators and heroes.
 -- Damages heroes and repairs LIVING generators ONLY (strictly NEVER resurrects dead generators!).
 function Razor.castArcLightning(mgr, st, startTarget)
- if not st or not isAlive(st.boss) then return false, {} end
+ if not st or not isAlive(st.boss) or st.recoveryActive then return false, {} end
  local pool = {}
  for _, g in ipairs(st.generators or {}) do
   if isAlive(g) then pool[#pool + 1] = { unit = g, isGen = true } end
