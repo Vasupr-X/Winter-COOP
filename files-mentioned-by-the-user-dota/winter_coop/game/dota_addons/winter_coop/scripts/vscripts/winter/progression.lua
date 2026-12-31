@@ -109,7 +109,7 @@ function Progression.currentStage()
  return stages[Progression.state.stageIndex]
 end
 
-function Progression.advanceStage(stars, killRatio, teamState, failed)
+function Progression.advanceStage(stars, killRatio, teamState, failed, opts)
  local st = Progression.currentStage()
  if not st then return nil, "campaign_complete" end
  if not Progression.state.active then
@@ -134,20 +134,39 @@ function Progression.advanceStage(stars, killRatio, teamState, failed)
  local safeStars = isFiniteNumber(tonumber(stars)) and math.max(0, math.min(3, math.floor(tonumber(stars)))) or (isFailed and 0 or 2)
  local safeKillRatio = isFiniteNumber(tonumber(killRatio)) and math.max(0, math.min(1, tonumber(killRatio))) or (isFailed and 0 or 1.0)
  local payouts = {}
+ local noDeathBonuses = {}
+ local noDeathEligible = false
+ if type(opts) == "table" then
+  if opts.noDeathBonus ~= nil then
+   noDeathEligible = (opts.noDeathBonus == true)
+  elseif opts.teamHeroDeaths ~= nil and tonumber(opts.teamHeroDeaths) == 0 then
+   noDeathEligible = true
+  end
+ end
  if st.fightIndex then
   Progression.state.fightIndex = st.fightIndex
   if not isFailed then
+   local totalBonus = 0
    for pid, info in pairs(teamState or {}) do
     local rawHearts = type(info) == "table" and tonumber(info.hearts) or nil
     local hearts = isFiniteNumber(rawHearts) and rawHearts or 3
-    local gold = Economy.computeFightReward(
+    local gold, breakdown = Economy.computeFightReward(
      st.fightIndex,
      safeStars,
      safeKillRatio,
      hearts,
-     CommonGifts.has(pid, "heritage")
+     CommonGifts.has(pid, "heritage"),
+     noDeathEligible
     )
     payouts[pid] = gold
+    if breakdown and (breakdown.noDeathBonus or 0) > 0 then
+     noDeathBonuses[pid] = breakdown.noDeathBonus
+     totalBonus = totalBonus + breakdown.noDeathBonus
+    end
+   end
+   if next(noDeathBonuses) then
+    local pct = math.floor(((Economy.CFG.noDeathBonusPct or 0.15) * 100) + 0.5)
+    Trace.log("economy", 1, "NO_DEATH_BONUS", "stage=" .. tostring(st.encounterId), "pct=" .. tostring(pct), "total=" .. tostring(totalBonus))
    end
    NPCs.timberOnFightComplete()
   end
@@ -176,6 +195,7 @@ function Progression.advanceStage(stars, killRatio, teamState, failed)
  Trace.log("economy", 1, isFailed and "STAGE_WIPE_ADVANCE" or "STAGE_ADVANCE", "done=" .. tostring(st.encounterId), "next=" .. tostring(nextSt and nextSt.encounterId or "VICTORY"))
  return nextSt, {
   payouts = payouts,
+  noDeathBonuses = next(noDeathBonuses) and noDeathBonuses or nil,
   restNpcs = restNpcs,
   failed = isFailed or nil,
   wipe = isFailed or nil,

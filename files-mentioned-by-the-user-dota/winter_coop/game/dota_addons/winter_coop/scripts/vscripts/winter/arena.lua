@@ -166,6 +166,9 @@ function A.spawn(kind,i,n,r,pos,opts)
   u.wcRole=u.boss and "boss" or "captain"
  end
  BossImmunity.apply(u)
+ if GameRules and GameRules.WinterEncounters and GameRules.WinterEncounters.applyNormalEnemyScale then
+  pcall(GameRules.WinterEncounters.applyNormalEnemyScale,GameRules.WinterEncounters,u,opts)
+ end
  require("winter.trace").entityCreate(u,"foe:"..kind,nil)
  if kind~="ice" then u.winterFoe=true table.insert(A.foes,u) end
  if opts and opts.onSpawn then opts.onSpawn(u) end

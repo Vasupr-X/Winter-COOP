@@ -84,6 +84,64 @@ local function run()
  for _, b in ipairs(Economy.CFG.fightBudgets) do sumBudgets = sumBudgets + b end
  assert(sumBudgets == 45000, "600g start + 11 fight budgets must total exactly 45,000g (got " .. sumBudgets .. ")")
  assert(Economy.computeFightReward(1, 3, 1.0, 3, false) == 1400)
+ do
+  local gNoDeath, bdNoDeath = Economy.computeFightReward(1, 3, 1.0, 3, false, true)
+  assert(gNoDeath == 1610 and bdNoDeath.gross == 1400 and bdNoDeath.noDeathBonus == 210, "R8 §2.4: +15% no-death bonus on Fight 1 must be 1400+210=1610")
+  local gPartialNoDeath, bdPartial = Economy.computeFightReward(1, 1, 0.5, 3, false, true)
+  local expPartialGross = math.floor(1400 * (0.40 + 0.10 + 0.08) + 0.5)
+  local expPartialBonus = math.floor(expPartialGross * 0.15 + 0.5)
+  assert(bdPartial.gross == expPartialGross and bdPartial.noDeathBonus == expPartialBonus and gPartialNoDeath == expPartialGross + expPartialBonus, "R8 §2.4: +15% must apply to earned partial gross, not full budget")
+  local gZeroNoDeath = Economy.computeFightReward(1, 3, 1.0, 0, false, true)
+  assert(gZeroNoDeath == 0, "0 hearts must still give 0 gold even with noDeathBonus flag")
+  local DensityCfg = require("winter.encounters.density_cfg")
+  local s1, d1 = DensityCfg.getNormalEnemyScale(1)
+  local s2, d2 = DensityCfg.getNormalEnemyScale(2)
+  local s3 = DensityCfg.getNormalEnemyScale(3)
+  local s4 = DensityCfg.getNormalEnemyScale(4)
+  local s5 = DensityCfg.getNormalEnemyScale(5)
+  local s7 = DensityCfg.getNormalEnemyScale(7)
+  local s9 = DensityCfg.getNormalEnemyScale(9)
+  local s12 = DensityCfg.getNormalEnemyScale(12)
+  local sNaN = DensityCfg.getNormalEnemyScale(0/0)
+  assert(math.abs(s1 - 1.0) < 1e-6 and d1.spellMult == 1.0, "Normal enemy scale slot 1 must be 1.0 and spellMult 1.0")
+  assert(math.abs(s2 - 1.10) < 1e-6 and d2.spellMult == 1.0, "Normal enemy scale slot 2 must be 1.10")
+  assert(math.abs(s3 - 1.21) < 1e-6, "Normal enemy scale slot 3 must be 1.21")
+  assert(math.abs(s4 - 1.331) < 1e-6, "Normal enemy scale slot 4 must be 1.331")
+  assert(math.abs(s5 - (1.331 * 1.15)) < 1e-6, "Normal enemy scale slot 5 must apply Act II +15% step")
+  assert(math.abs(s7 - (1.331 * (1.15 ^ 3))) < 1e-5, "Normal enemy scale slot 7 must complete Act II steps")
+  assert(math.abs(s9 - (1.331 * (1.15 ^ 3) * (1.17 ^ 2))) < 1e-5, "Normal enemy scale slot 9 must apply Act III +17% steps")
+  assert(math.abs(s12 - s9) < 1e-6, "Normal enemy scale must clamp slots > 9")
+  assert(math.abs(sNaN - 1.0) < 1e-6, "Normal enemy scale must guard NaN to slot 1")
+  local EncMgr = require("winter.encounters.manager")
+  local scaleMgr = EncMgr.new({ runState = { campaign = true, normalCount = 1, round = 2 }, traceEnabled = false })
+  local function makeScalable(isBoss)
+   local u = { boss = isBoss, hp = 1000, maxHp = 1000, dMin = 50, dMax = 60 }
+   function u:GetBaseMaxHealth() return self.maxHp end
+   function u:SetBaseMaxHealth(v) self.maxHp = v end
+   function u:SetMaxHealth(v) self.maxHp = v end
+   function u:SetHealth(v) self.hp = v end
+   function u:GetBaseDamageMin() return self.dMin end
+   function u:SetBaseDamageMin(v) self.dMin = v end
+   function u:GetBaseDamageMax() return self.dMax end
+   function u:SetBaseDamageMax(v) self.dMax = v end
+   return u
+  end
+  local normU = makeScalable(false)
+  local appliedM = scaleMgr:applyNormalEnemyScale(normU)
+  assert(math.abs(appliedM - 1.10) < 1e-6 and normU.maxHp == 1100 and normU.dMin == 55 and normU.dMax == 66, "Slot 2 normal enemy must scale by 1.10x")
+  scaleMgr:applyNormalEnemyScale(normU)
+  assert(normU.maxHp == 1100, "applyNormalEnemyScale must be idempotent")
+  local bossU = makeScalable(true)
+  assert(scaleMgr:applyNormalEnemyScale(bossU) == 1.0 and bossU.maxHp == 1000, "Bosses must never be scaled by normal encounter multiplier")
+  scaleMgr.active = { kind = "boss" }
+  local bossAddU = makeScalable(false)
+  assert(scaleMgr:applyNormalEnemyScale(bossAddU) == 1.0 and bossAddU.maxHp == 1000, "Boss-fight spawns must not be scaled by normal encounter multiplier")
+  Progression.buildCampaign()
+  local _, r0 = Progression.advanceStage(3, 1.0, { [0] = { hearts = 3 } }, false, { teamHeroDeaths = 0 })
+  assert(r0.payouts[0] == 1610 and r0.noDeathBonuses and r0.noDeathBonuses[0] == 210, "Progression.advanceStage must apply +15% no-death bonus when teamHeroDeaths==0")
+  local _, r1 = Progression.advanceStage(3, 1.0, { [0] = { hearts = 3 } }, false, { noDeathBonus = false, teamHeroDeaths = 0 })
+  assert(r1.payouts[0] == 1900 and r1.noDeathBonuses == nil, "Explicit noDeathBonus=false must override teamHeroDeaths==0")
+ end
  assert(Economy.computeFightReward(1, 0, 1.0, 3, false) == 840) -- 40% + 20% = 60% of 1400
  assert(Economy.computeFightReward(1, 3, 1.0, 0, false) == 0, "0 hearts must give 0 gold")
  assert(Economy.computeFightReward(1, 3, 1.0, 0, true) == 0, "Inheritance upgrades snowflakes, not payouts")

@@ -114,6 +114,7 @@ function Run.new()
   stageIndex = 1,
   normalCount = 0,
   wipes = 0,
+  fightHeroDeaths = 0,
   revision = 0,
   lives = {},
   waiting = {},
@@ -124,6 +125,15 @@ function Run.new()
  }
 end
 
+function Run.resetFightDeaths(s)
+ if not s then return end
+ s.fightHeroDeaths = 0
+end
+
+function Run.isNoDeathFight(s)
+ return s ~= nil and (s.fightHeroDeaths or 0) == 0
+end
+
 function Run.down(s, id, t)
  if not s or id == nil or s.phase == "won" or s.phase == "lost" then return end
  s.dead = s.dead or {}
@@ -132,6 +142,7 @@ function Run.down(s, id, t)
  s.zeroHeartPlayers = s.zeroHeartPlayers or {}
  if s.dead[id] then return end
  s.dead[id] = true
+ s.fightHeroDeaths = (s.fightHeroDeaths or 0) + 1
  local current = Run.hearts(s, id)
  if current > 0 then
   s.lives[id] = current - 1
@@ -225,6 +236,14 @@ function Run.test()
  assert(not s.dead[1], "Run.down must be no-op in terminal lost phase")
  local rTerm, reasonTerm = Run.handleWipe(s, { 0, 1 })
  assert(not rTerm and reasonTerm == "run_terminal" and s.phase == "lost" and s.revision == revLost)
+ -- R8 02_PROGRESSION.md §2.4: team no-death fight tracking
+ s = Run.new()
+ assert(Run.isNoDeathFight(s), "fresh run must start with 0 fight hero deaths")
+ Run.down(s, 0, 10)
+ Run.up(s, 0)
+ assert(not Run.isNoDeathFight(s) and s.fightHeroDeaths == 1, "revived hero death still voids no-death bonus")
+ Run.resetFightDeaths(s)
+ assert(Run.isNoDeathFight(s), "resetFightDeaths restores no-death eligibility for next fight")
  -- Legacy advance assertions
  s = Run.new()
  Run.advance(s, 10)

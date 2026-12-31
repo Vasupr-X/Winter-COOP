@@ -217,7 +217,7 @@ end
 local function advanceCampaign(t,failed)
  local results={}
  for id in pairs(team) do results[id]={hearts=R.hearts(s,id)} end
- local stage,reward=Campaign.advanceStage(failed and 0 or s.lastStars,s.killRatio,results,failed)
+ local stage,reward=Campaign.advanceStage(failed and 0 or s.lastStars,s.killRatio,results,failed,{teamHeroDeaths=s.fightHeroDeaths or 0})
  if not failed and type(reward)=="table" and reward.payouts then
   for id,gold in pairs(reward.payouts) do
    if team[id] and not team[id]:IsNull() then
@@ -229,6 +229,7 @@ local function advanceCampaign(t,failed)
  s.killRatio=nil
  s.act=Campaign.state.act
  s.round=Campaign.state.stageIndex
+ s.normalCount=Campaign.state.normalIndex or 0
  if failed and reward=="campaign_failed" then
   s.phase="lost"
  else
@@ -477,6 +478,8 @@ local function tick()
    if tournament.active then s.tournament=true else advanceCampaign(t,false) end
    return 0.1
   end
+  R.resetFightDeaths(s)
+  if s.campaign and Campaign.state then s.normalCount=Campaign.state.normalIndex or 0 end
   local enc=Encounters:start(stage and stage.encounterId or R.trials[s.round],participants,t)
   pcall(NPCs.cleanupAllTrials)
   if not Mode.isTest() then pcall(H.cleanupRestNpcs) end

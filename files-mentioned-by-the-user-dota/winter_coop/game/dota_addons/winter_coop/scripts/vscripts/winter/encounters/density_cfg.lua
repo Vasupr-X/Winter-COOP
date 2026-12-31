@@ -77,6 +77,16 @@ local DensityCfg = {
   meepoJuggling = false,        -- §2.7 [Э] off in main build pending Simulation Lab review
   radigullExperiment = false,   -- §2.5 [Э] separate flag until confirmed in VPK/L3
  },
+
+ -- [У] R8 02_PROGRESSION.md §1.2: after each normal encounter, scale normal enemy
+ -- max HP and base attack damage by ~10-25% strictly by encounter slot (NOT wallet/stars/deaths/DPS).
+ -- [Э] Comparative grid: +10% Act I, +15% Act II, +17% Act III (cumulative).
+ -- Does NOT multiply spell damage, radii, CDs, resistances, rewards, or bosses.
+ scaling = {
+  actStepPct = { [1] = 0.10, [2] = 0.15, [3] = 0.17 },
+  minStepPct = 0.10,
+  maxStepPct = 0.25,
+ },
 }
 
 function DensityCfg.getActProfile(act)
@@ -89,6 +99,27 @@ end
 function DensityCfg.getMaxPendingSpawns(act)
  local prof = DensityCfg.getActProfile(act)
  return prof.maxPendingSpawns or DensityCfg.maxPendingSpawns or 96
+end
+
+-- R8 02_PROGRESSION.md §1.2: cumulative normal-enemy HP & base-attack multiplier by 1-indexed normal slot (1..9).
+-- Strictly independent of team gold, stars, deaths, or DPS; spellMult stays 1.0.
+function DensityCfg.getNormalEnemyScale(normalSlot)
+ local raw = tonumber(normalSlot)
+ local slot = (raw and raw == raw) and math.floor(raw) or 1
+ if not (slot >= 1) then slot = 1 elseif slot > 9 then slot = 9 end
+ local mult = 1.0
+ local cfg = DensityCfg.scaling or {}
+ local steps = cfg.actStepPct or { [1] = 0.10, [2] = 0.15, [3] = 0.17 }
+ local minPct = tonumber(cfg.minStepPct) or 0.10
+ local maxPct = tonumber(cfg.maxStepPct) or 0.25
+ for prevSlot = 1, slot - 1 do
+  local act = math.floor((prevSlot - 1) / 3) + 1
+  if act < 1 then act = 1 elseif act > 3 then act = 3 end
+  local pct = tonumber(steps[act]) or 0.10
+  if pct < minPct then pct = minPct elseif pct > maxPct then pct = maxPct end
+  mult = mult * (1.0 + pct)
+ end
+ return mult, { hpMult = mult, attackMult = mult, spellMult = 1.0, slot = slot }
 end
 
 function DensityCfg.isSummonCategory(category, role, tags)
