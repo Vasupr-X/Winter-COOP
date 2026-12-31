@@ -248,6 +248,7 @@ end
 function S.wave(m,e)
  local h,u=m.h,e.target
  if not X.valid(u) then return end
+ if h.PassivesDisabled and h:PassivesDisabled() then return end
  local a=h:FindAbilityByName("sven_great_cleave")
  if not a or a:GetLevel()<1 then return end
  m.swings=((m.swings or 0)+1)%C.third
@@ -318,7 +319,7 @@ function S.tick(m)
  -- Fallback for builds where the self buff has no exposed modifier.
  if not active and (m.crySeen or t>=(m.cryEnd or 0)) then settlePushed(m) return end
  -- R7 §14.3: Warcry smooth velocity-bounded creep push (no instant snaps, no damage, no stun, never pushes bosses)
- if moved>2 and moved<96 and dt>0 and not h:IsStunned() and not h:IsRooted() then
+ if moved>2 and moved<96 and dt>0 and not h:IsStunned() and not h:IsRooted() and not isMotionControlled(h) then
   local fwd=h:GetForwardVector()
   fwd=Vector(fwd.x,fwd.y,0)
   fwd=fwd:Length2D()>0.01 and fwd:Normalized() or Vector(1,0,0)
@@ -353,7 +354,7 @@ function S.tick(m)
  else
   settlePushed(m)
  end
- if moved>1 and moved<96 then m.stride=t+.06 end
+ if moved>1 and moved<96 and not isMotionControlled(h) then m.stride=t+.06 end
  if t>(m.stride or -1) or t<(m.swingAt or -1) or h:IsStunned() or h:IsDisarmed() or h:IsChanneling() or h:IsHexed() then return end
  local dir=h:GetForwardVector()
  for _,v in ipairs(X.all(h,p,C.reach)) do
@@ -368,9 +369,12 @@ function S.tick(m)
    h:EmitSound("Hero_Sven.GreatCleave")
    h:StartGestureWithPlaybackRate(ACT_DOTA_ATTACK,math.min(4,math.max(1,.8/delay)))
    local slash=X.particle("slash",nil,nil,h)
-   ParticleManager:SetParticleControlForward(slash,0,dir)
-   ParticleManager:SetParticleControl(slash,1,p+dir*C.reach)
-   ParticleManager:ReleaseParticleIndex(slash)
+   if slash then
+    ParticleManager:SetParticleControlForward(slash,0,dir)
+    ParticleManager:SetParticleControl(slash,1,p+dir*C.reach)
+    ParticleManager:ReleaseParticleIndex(slash)
+    require("winter.trace").particleDestroy(slash)
+   end
    X.pop("swing",nil,nil,h)
    break
   end

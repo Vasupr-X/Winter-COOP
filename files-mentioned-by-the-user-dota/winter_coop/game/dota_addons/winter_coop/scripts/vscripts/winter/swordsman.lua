@@ -83,7 +83,8 @@ local function stance(m)
    if not s.wind then s.wind=X.particle("wind",nil,nil,h) end
   elseif s.wind then X.cut(s.wind) s.wind=nil end
  elseif s then s:Destroy() end
- if active and o:IsActivated()~=(m.stance==3) then o:SetActivated(m.stance==3) end
+ local wantActive=(not active) or (m.stance==3)
+ if o:IsActivated()~=wantActive then o:SetActivated(wantActive) end
  local key="modifier_juggernaut_blade_dance"
  if active and m.stance~=3 then
   if h:HasModifier(key) then h:RemoveModifierByName(key) end
@@ -172,7 +173,7 @@ local function series(m,u)
 end
 local function ward(m,e)
  local h,user=m.h,e.attacker
- if m.on[3]~=1 or not X.live(user) or not user:IsRealHero() or user:IsIllusion() or user:GetTeamNumber()~=h:GetTeamNumber() or not e.target or e.target:GetTeamNumber()==h:GetTeamNumber() then return end
+ if m.reply or m.on[3]~=1 or not X.live(user) or not user:IsRealHero() or user:IsIllusion() or user:GetTeamNumber()~=h:GetTeamNumber() or not X.valid(e.target) or e.target:GetTeamNumber()==h:GetTeamNumber() then return end
  local a=h:FindAbilityByName("juggernaut_healing_ward")
  if not a or a:GetLevel()==0 then return end
  local r=a:GetSpecialValueFor("healing_ward_aura_radius")+sfStat(h,"juggernaut_5")
