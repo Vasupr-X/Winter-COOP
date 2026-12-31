@@ -841,6 +841,8 @@ local function stepSlideSession(h,ab,session)
  if m and m.on and m.on[3]~=1 then stopSlideSession(h,m,session,false,"gift_disabled") return false end
  if h.IsStunned and h:IsStunned() then stopSlideSession(h,m,session,false,"stunned") return false end
  if h.IsRooted and h:IsRooted() then stopSlideSession(h,m,session,false,"rooted") return false end
+ if h.IsSilenced and h:IsSilenced() then stopSlideSession(h,m,session,false,"silenced") return false end
+ if h.IsHexed and h:IsHexed() then stopSlideSession(h,m,session,false,"hexed") return false end
  if session.motionMod and not X.valid(session.motionMod) then stopSlideSession(h,m,session,false,"motion_mod_lost") return false end
  local targetPos=h.wcDrowAim and h.wcDrowAim.targetPos or nil
  local liveAim=targetPos and flatNorm(targetPos-h:GetAbsOrigin()) or nil
@@ -951,6 +953,7 @@ function wc_drow_slide_multishot:OnSpellStart()
  if m then m.slideState=session end
  sendWcAim(h,1,token)
  if h.SetForwardVector then h:SetForwardVector(initAim) end
+ if h.StartGesture and ACT_DOTA_CHANNEL_ABILITY_3 then h:StartGesture(ACT_DOTA_CHANNEL_ABILITY_3) end
  if h.EmitSound then h:EmitSound(MS_SOUND_CHANNEL) end
  local mod=h.AddNewModifier and h:AddNewModifier(h,self,"modifier_wc_drow_slide",{
   duration=dur,

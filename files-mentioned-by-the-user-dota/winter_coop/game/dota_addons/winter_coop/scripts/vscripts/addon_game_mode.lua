@@ -328,7 +328,19 @@ local function tick()
  elseif R.wipe(s,alive) then
   local ids={}
   for id in pairs(team) do ids[#ids+1]=id end
-  local rescued=R.handleWipe(s,ids)
+  local isFinalStage=s.campaign and Campaign.isFinalBossStage(Campaign.currentStage())
+  local rescued=false
+  if isFinalStage then
+   rescued=not (Campaign.state and Campaign.state.finalRetryUsed)
+   if rescued then
+    s.dead={} s.waiting={} s.lives=s.lives or {} s.zeroHeartPlayers=s.zeroHeartPlayers or {}
+    for _,id in ipairs(ids) do
+     if R.hearts(s,id)<=0 then s.lives[id]=1 s.zeroHeartPlayers[id]=nil end
+    end
+   end
+  else
+   rescued=R.handleWipe(s,ids)
+  end
   Evac.cleanup("wipe")
   pcall(Commons.clearCombatEffects)
   s.returning=false
@@ -343,6 +355,15 @@ local function tick()
     pcall(function() require("winter.roster").settle(h,id,s) end)
    end
    if s.campaign then advanceCampaign(t,true) else s.phase="test_idle" end
+  elseif s.campaign then
+   if isFinalStage then
+    advanceCampaign(t,true)
+   else
+    Campaign.state.active=false
+    Campaign.state.failed=true
+   end
+  end
+  if rescued then
    if s.phase=="rest" then
     refreshRestShops()
     if not Mode.isTest() then

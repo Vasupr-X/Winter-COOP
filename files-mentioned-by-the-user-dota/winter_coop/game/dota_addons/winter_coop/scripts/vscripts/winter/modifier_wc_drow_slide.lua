@@ -172,6 +172,14 @@ function modifier_wc_drow_slide:UpdateHorizontalMotion(me, dt)
   self:_finish("rooted")
   return
  end
+ if (me.IsSilenced and me:IsSilenced()) then
+  self:_finish("silenced")
+  return
+ end
+ if (me.IsHexed and me:IsHexed()) then
+  self:_finish("hexed")
+  return
+ end
  local chNow = isChannelOrMultishot(me)
  if chNow then
   self._sawChannel = true
