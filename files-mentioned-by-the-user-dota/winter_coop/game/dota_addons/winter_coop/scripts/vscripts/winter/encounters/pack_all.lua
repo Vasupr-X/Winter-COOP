@@ -8,10 +8,12 @@ local Stone=require("winter.encounters.stone")
 local Winged=require("winter.encounters.winged")
 local Forest=require("winter.encounters.forest")
 local Meepo=require("winter.encounters.meepo")
+local Walrus=require("winter.encounters.walrus")
 
 local Pack={
- modules={Mechanical,Bears,Trolls,Stone,Winged,Forest,Meepo},
- encounterIds={"wolf","ghost","trolls","stone","winged","bears","meepo","mechanical","forest"},
+ modules={Mechanical,Bears,Trolls,Stone,Winged,Forest,Meepo,Walrus},
+ encounterIds={"wolf","ghost","trolls","stone","winged","bears","walrus","mechanical","forest"},
+ deferredEncounterIds={"meepo"},
 }
 
 function Pack.precache(ctx)

@@ -117,8 +117,13 @@
   2. **Аудит и критические runtime-фиксы `Ogre Duo` (`winter/bosses/ogre_duo.lua`, `wc-reviewer` `d767b4b4...`):**
      - Исправлен **CRITICAL** forward-reference баг `damageHeroesInCircle` (ранее все камни от прыжка и яростного удара наносили `0` урона и `0` стана из-за тихого `pcall` в `runTimer`), добавлено логирование ошибок `finish` в `runTimer`.
      - Исправлен **MAJOR** баг Cold Embrace (`tryCheckColdEmbrace`): точный float HP% вместо усечения `GetHealthPercent()` до `0` при `<1% HP`, убран безусловный реарм в `_wcOnDestroy` (исключён бесконечный цикл Cold Embrace).
+     - Исправлен **MAJOR** баг ярости Громилы (`+60 AS`): масштабирование `smash` `windup`/`cooldown` и `globalAttackGap` при `ctx.bruteEnraged = true`.
      - Исправлен **MINOR-MAJOR** баг `boss_died`: прерывание `frost_shield` через `interruptBossAttack` при смерти Громилы (Чародей больше не зависает на ~4.1с).
      - **Валидаторы (`wc-run validators`):** `L1_STATIC=PASS (11/0/1)`, `L2_MOCK_LUA=PASS (99/0/1)`.
+  3. **Вертикальный срез Моржогров (`04_ENCOUNTERS/07_walrus.md`, `walrus.lua`, `npc_units_custom.txt`, `pack_all.lua`, `progression.lua`):**
+     - 2 типа юнитов (`npc_winter_walrus_small` — малый приручаемый без активных способностей; `npc_winter_walrus_large` — 6–8 больших прыгунов, 4.0с дуга, предсказуемая зона приземления без самонаведения, атакуемые в ближнем бою на всей дуге, не приручаются, без автоатак).
+     - Заменили `meepo` в `Progression.NORMAL_POOL` (модули и регистрация `meepo` сохранены как отложенные в `deferredEncounterIds`).
+     - Зарегистрированы в `Registry` и `WinterTestTools` (`247` действий, `L1_STATIC=PASS 11/0/1`, `L2_MOCK_LUA=PASS 99/0/1`).
 - **Следующая очередь R8 (точка продолжения):**
   1. Оставшиеся находки `Ogre Duo` (`d767b4b4...`): реальное ускорение scripted `smash` при ярости (`+60 AS`), проверка stun/freeze на windup и `ice_projectile` в `dev.lua`/TestTools + `L3` проверка VFX.
   2. Вертикальный срез **Моржогров** (`04_ENCOUNTERS/07_walrus.md`, замена `meepo` в активной девятке с сохранением модулей Meepo как отложенных).

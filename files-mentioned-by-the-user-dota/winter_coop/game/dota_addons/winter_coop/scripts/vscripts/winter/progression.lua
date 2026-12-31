@@ -12,7 +12,7 @@ local Trace = require("winter.trace")
 local Progression = {}
 
 Progression.NORMAL_POOL = {
- "wolf", "ghost", "mechanical", "bears", "trolls", "stone", "winged", "forest", "meepo",
+ "wolf", "ghost", "mechanical", "bears", "trolls", "stone", "winged", "forest", "walrus",
 }
 
 Progression.REGULAR_BOSS_POOL = {

@@ -653,10 +653,12 @@ local function smash(ctx,boss,hint,world)
  local origin=b:GetAbsOrigin()
  local target=pickHeroTarget(origin,aliveHeroesFromWorld(world,ctx.manager.team),hint,0,C.brute.smashReach)
  local B=C.brute
+ local speedScale=ctx.bruteEnraged and (100/(100+(B.enrageAttackSpeed or 60))) or 1.0
+ local windup=B.smashWindup*speedScale
  local dir=target and flatDir(origin,target:GetAbsOrigin()) or b:GetForwardVector()
  local p=GetGroundPosition(origin+dir*math.min(B.smashReach,target and dist2D(origin,target:GetAbsOrigin()) or B.smashReach),b)
- local atk=prepare(ctx,boss,p,B.smashWindup,ACT_DOTA_ATTACK)
- local ring=mark(ctx,p,B.basicAoeRadius,B.smashWindup)
+ local atk=prepare(ctx,boss,p,windup,ACT_DOTA_ATTACK)
+ local ring=mark(ctx,p,B.basicAoeRadius,windup)
  local cancelled=false
  local function cancelSmash()
   cancelled=true
@@ -668,7 +670,7 @@ local function smash(ctx,boss,hint,world)
   if boss.meta.cancelSmash==cancelSmash then boss.meta.cancelSmash=nil end
  end
  boss.meta.cancelSmash=cancelSmash
- runTimer(ctx,B.smashWindup,function()
+ runTimer(ctx,windup,function()
   if cancelled or not execute(boss,atk) then return end
   if isAlive(target) then
    local d=dist2D(p,target:GetAbsOrigin())
@@ -2092,6 +2094,13 @@ function OgreDuo.buildDefinition()
      if ctx.healBeam then stopHealBeam(ctx,"boss_died") end
      if isAlive(ctx.brute) and not ctx.bruteEnraged then
       ctx.bruteEnraged=true
+      local speedScale=100/(100+(C.brute.enrageAttackSpeed or 60))
+      if ctx.bruteBoss then
+       ctx.bruteBoss.globalAttackGap=(C.brute.globalAttackGap or 2.6)*speedScale
+       for _,pat in ipairs(ctx.bruteBoss.patterns or {}) do
+        if pat.id=="smash" then pat.cooldown=2.8*speedScale end
+       end
+      end
       if ctx.brute.AddNewModifier then
        ctx.brute:AddNewModifier(ctx.brute,nil,"modifier_wc_ogre_enrage",{})
       end
