@@ -1,7 +1,7 @@
 # Матрица соответствия Winter Coop R8
 
 **Источник спецификации:** `origin/chore/design-r8-dec30` (`docs/design/Winter_Coop_R8/`)  
-**Базовый коммит ветки:** `feat/autonomous-dota-testing` (на базе `6b69b84` + текущая реализация Lich G2 `modifier_wc_rescue`)  
+**Базовый коммит ветки:** `feat/autonomous-dota-testing` (`a81123c` Lich G2 + `829d2ea` уточнения автора: Chen/Mirrors/Evac400 + `7d104f9` Batch 2/3 дефекты героев/боссов + текущий срез 0-gift снежинок и L2 тестов)  
 **Уровни верификации:** `L1_STATIC=PASS (11/0/1, 219 Lua)` и `L2_MOCK_LUA=PASS (99/0/1)` подтверждены валидаторами; `L3_ENGINE_TECH=NOT RUN` (требует живую Dota 2 / VPK / Particle Editor); `L4_AUTHOR_PLAYTEST=OPEN` (личная приёмка автора). Статус «Соответствует» в таблице ниже относится строго к проверенному оффлайн-контракту `L1/L2` и не означает `L3`/`L4` приёмку.
 
 ---
@@ -62,4 +62,14 @@
 | **Экономика и бонус без смертей** | Соответствует | `+15%` бонус команды за бой без смертей (`run.lua`, `economy.lua`, `progression.lua`, `addon_game_mode.lua`) | Точные пороги звёзд и степень роста HP/атак |
 | **Сердца, респавн, вайп** | Соответствует | `IsNull()` guards в `tick()`, сброс `h.deathPlace=nil` при респавнах, ограничение вызова `R.wipe` в `addon_game_mode.lua` фазой `fight`, отключение экстренного спасения 1/забег в финале | Недостаток золота для персональных штрафов и восстановление при полном вайпе |
 | **NPC и передышки** | Соответствует | Сброс `mephistoOffers` в 1/4/7 стычках, запрет `extract` негативных сокетов, проверка `maxSockets` + `Snowflakes.applyToHero` в `escrowMasterItem`, закрыт эксплойт сброса `ogreSwapUsed` в `startOgreTrial`, заморозка `bm.brewAt` в `freezeRest` | Проверка последней торговой стадии |
-| **Турнир (Акт II) и Эвакуация** | Соответствует | Очистка триалов и rest NPC перед стартом дуэлей; скорость гряволов 400 (эксперимент) | Бонусы/награды турнира, физика усилия нескольких гряволов, веса AI Director выбора выхода |
+| **Турнир (Акт II) и Эвакуация** | Соответствует | Очистка триалов и rest NPC перед стартом дуэлей; продвижение кампании при обрыве дуэли и rest/shop при пропуске `act1_minigame` (`829d2ea`); скорость гряволов **400 u/s** (`829d2ea`) | Бонусы/награды турнира, физика усилия нескольких гряволов, веса AI Director выбора выхода |
+
+---
+
+## 5. Закрытые решения автора и аудит снежинок (253 активных ключа)
+
+- **Белый список Chen (`829d2ea`):** `pack_common.lua` разрешает приручение `troll_healer` и мелких обычных крипов (`walrus_small`), но жёстко блокирует `clockwerk`, `bear_large`, `troll_net`, `golem_granite`, `wildwing_ripper`, `walrus_large` (+ капитанов, боссов, снеговика AA, Эйдолонов, генераторы, Mirror Copies). Покрыто L2 тестом в `check_r6_systems.lua`.
+- **Множители Mirror Copies (`829d2ea`):** `Mirror.computeCopyMultipliers(teamHearts)` в `winter/ai/mirror_copies.lua` применяет `120% HP` и `115%` обычного урона + `+5 п.п.` к каждому за каждое оставшееся сердце команды с фиксацией при создании. Покрыто L2 тестом в `check_r6_systems.lua`.
+- **Эвакуация (`829d2ea`):** скорость полного перетаскивания гряволами установлена в `400 u/s` (`evacuation.lua`, `wc_evacuation.lua`, `check_r6_systems.lua`, `check_pkg5_greevils.lua`, `check_evacuation_r7.lua`).
+- **Дефекты героев/боссов/NPC (`7d104f9`):** Brewmaster `B.filterDamage` (приоритет `shellState`, само-`HPLOSS`, `NON_LETHAL`), Batrider `wc_salvo` радиус `+ batrider_6` и блокировка `wc_airraid` при боссовом обратном лассо, Silencer двухфазный `self.words` с повторной проверкой `enemy(u)`, Elder Titan `F.restoreAll` с `FindClearSpaceForUnit` и очисткой `modifier_wc_et_fall`, Razor `nextRecoveryAt`, Jakiro динамическое масштабирование сегментов кольца, Treant `HealthBarPips=6` на `npc_winter_enchanted_tree`, Phoenix egg зажим вражеских атак до `1` в `SetDamageFilter` и провал триала при смерти яйца.
+- **Снежинки 0-gift (текущий срез):** из 253 активных снежинок дополнительно подключены **21 базовый хук** без подарков: 6 нативных КД в `gifts.lua` (`puck_3/9/14`, `pudge_3`, `faceless_void_13`, `wisp_6`) и 15 нативных уронов в `addon_game_mode.lua` `SetDamageFilter` (`puck_1/11`, `lich_1/12`, `techies_1/8/11`, `sven_1`, `primal_beast_13/14`, `wisp_4`, `batrider_5/13`, `juggernaut_1`, `templar_assassin_11`). Оставшиеся `UNWIRED`/`GIFT_ONLY` ключи (нативные радиусы/длительности/проценты без Lua-фильтра в Source 2, замороженные ключи Void и дизайн-флаги `lich_11`, `techies_5`) требуют либо `L3_ENGINE_TECH` проверки модификаторов в живой Dota 2, либо решения автора.

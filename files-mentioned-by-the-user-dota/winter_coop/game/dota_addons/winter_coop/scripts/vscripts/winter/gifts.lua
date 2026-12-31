@@ -363,7 +363,13 @@ function M:OnAbilityExecuted(e)
  end
  if self:has("pudge",3) and k=="pudge_dismember" then Y.pudge.eat(self,u,a) end
  if k=="pudge_dismember" then adjustNativeCooldown(h,a,"pudge_14")
+ elseif k=="pudge_meat_hook" then adjustNativeCooldown(h,a,"pudge_3")
  elseif k=="pudge_meat_shield" or k=="pudge_flesh_heap" then adjustNativeCooldown(h,a,"pudge_10")
+ elseif k=="puck_illusory_orb" then adjustNativeCooldown(h,a,"puck_3")
+ elseif k=="puck_phase_shift" then adjustNativeCooldown(h,a,"puck_9")
+ elseif k=="puck_dream_coil" then adjustNativeCooldown(h,a,"puck_14")
+ elseif k=="faceless_void_chronosphere" then adjustNativeCooldown(h,a,"faceless_void_13")
+ elseif k=="wisp_spirits" then adjustNativeCooldown(h,a,"wisp_6")
  elseif k=="sven_storm_bolt" then adjustNativeCooldown(h,a,"sven_3")
  elseif k=="sven_gods_strength" then
   adjustNativeCooldown(h,a,"sven_15")

@@ -804,6 +804,74 @@ function Activate()
       elseif infName=="pudge_meat_hook" then
        local b=sfStat(atk,"pudge_1")
        if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="puck_illusory_orb" then
+       local b=sfStat(atk,"puck_1")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="puck_dream_coil" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[4]==1) then
+        local b=sfStat(atk,"puck_11")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="lich_frost_nova" then
+       local b=sfStat(atk,"lich_1")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="lich_chain_frost" then
+       local b=sfStat(atk,"lich_12")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="techies_sticky_bomb" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[1]==1) then
+        local b=sfStat(atk,"techies_1")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="techies_suicide" then
+       local b=sfStat(atk,"techies_8")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="techies_land_mines" then
+       local src=(inf.GetCaster and inf:GetCaster()) or atk
+       local b=sfStat(src,"techies_11")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="sven_storm_bolt" then
+       local b=sfStat(atk,"sven_1")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="primal_beast_rock_throw" then
+       local b=sfStat(atk,"primal_beast_13")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="primal_beast_pulverize" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[4]==1) then
+        local b=sfStat(atk,"primal_beast_14")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="wisp_spirits" then
+       local src=(inf.GetCaster and inf:GetCaster()) or atk
+       local b=sfStat(src,"wisp_4")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="batrider_flamebreak" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and (m.on[2]==1 or m.on[4]==1)) then
+        local b=sfStat(atk,"batrider_5")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="batrider_flaming_lasso" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[4]==1) then
+        local b=sfStat(atk,"batrider_13")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="juggernaut_blade_fury" then
+       local b=sfStat(atk,"juggernaut_1")
+       if b>0 then
+        -- UNVERIFIED_L3: confirm blade_fury_damage_tick KV key in live Dota 2.
+        local iv=(inf.GetSpecialValueFor and tonumber(inf:GetSpecialValueFor("blade_fury_damage_tick"))) or 0
+        if iv<=0 then iv=0.2 end
+        ft.damage=ft.damage+b*iv
+       end
+      elseif infName=="templar_assassin_psionic_trap" then
+       local src=(inf.GetCaster and inf:GetCaster()) or atk
+       local b=sfStat(src,"templar_assassin_11")
+       if b>0 then ft.damage=ft.damage+b end
       end
      end)
      if not okSf then logFilterError("filter.sf_dmg",errSf) end

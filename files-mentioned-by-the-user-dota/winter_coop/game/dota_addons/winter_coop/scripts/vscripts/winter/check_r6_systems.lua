@@ -885,6 +885,71 @@ local function run()
  assert(not okSpoof and errSpoof == "not_enough_gold" and poorHero:GetGold() == 100 and #poorItem.sockets == 1,
   "Master gold guard: live hero:GetGold() must override opts.gold")
 
+ -- (e) Lich G2 modifier_wc_rescue & modifier_wc_rescue_cocoon behavioral check
+ do
+  require("winter.modifier_wc_rescue")
+  local rescueCls = rawget(_G, "modifier_wc_rescue")
+  local cocoonCls = rawget(_G, "modifier_wc_rescue_cocoon")
+  assert(type(rescueCls) == "table" and type(cocoonCls) == "table", "Lich G2: rescue & cocoon modifiers must be defined")
+  local function makeRescueInst(parent, healPct)
+   local inst = setmetatable({
+    destroyed = false,
+    GetParent = function() return parent end,
+    GetCaster = function() return parent end,
+    GetAbility = function() return nil end,
+    Destroy = function(self) self.destroyed = true end,
+   }, { __index = rescueCls })
+   inst:OnCreated({ heal_pct = healPct or 25 })
+   return inst
+  end
+  local addedCocoon = nil
+  local heroHp = {
+   _hp = 100, _maxHp = 1000, _mana = 100, _maxMana = 500, _blue = false, _healed = 0, _gaveMana = 0,
+   IsNull = function() return false end,
+   IsAlive = function() return true end,
+   GetHealth = function(self) return self._hp end,
+   GetMaxHealth = function(self) return self._maxHp end,
+   SetHealth = function(self, v) self._hp = v end,
+   Heal = function(self, amt) self._healed = self._healed + amt; self._hp = math.min(self._maxHp, self._hp + amt) end,
+   GetMana = function(self) return self._mana end,
+   GetMaxMana = function(self) return self._maxMana end,
+   GiveMana = function(self, amt) self._gaveMana = self._gaveMana + amt; self._mana = math.min(self._maxMana, self._mana + amt) end,
+   HasModifier = function(self, name) return name == "modifier_wc_blue" and self._blue end,
+   FindModifierByName = function(self, name) return (name == "modifier_wc_blue" and self._blue) and { SyncVitalMana = function() end } or nil end,
+   AddNewModifier = function(self, c, a, name, kv) addedCocoon = { name = name, kv = kv } return addedCocoon end,
+  }
+  local r1 = makeRescueInst(heroHp, 35)
+  assert(r1:GetMinHealth() == 1, "Lich G2: GetMinHealth must return 1 while armed")
+  -- damage <= 0 must not trigger rescue even at 1 HP
+  heroHp._hp = 1
+  r1:OnTakeDamage({ unit = heroHp, damage = 0 })
+  assert(not r1._triggered and addedCocoon == nil, "Lich G2: damage <= 0 must not trigger rescue")
+  -- Lethal hit triggers rescue: applies cocoon with 35% heal_pct + sets wcSavedAt
+  r1:OnTakeDamage({ unit = heroHp, damage = 150 })
+  assert(r1._triggered and r1.destroyed and addedCocoon and addedCocoon.name == "modifier_wc_rescue_cocoon" and addedCocoon.kv.heal_pct == 35,
+   "Lich G2: lethal hit must trigger cocoon rescue with heal_pct=35")
+  assert(heroHp._hp >= 1 and heroHp.wcSavedAt ~= nil, "Lich G2: rescue must preserve >=1 HP and mark wcSavedAt")
+  -- Anti-double-save: second rescue within same tick must be skipped
+  addedCocoon = nil
+  local r2 = makeRescueInst(heroHp, 25)
+  r2:OnTakeDamage({ unit = heroHp, damage = 150 })
+  assert(not r2._triggered and addedCocoon == nil, "Lich G2: wcSavedAt must prevent double-save in same window")
+  -- Cocoon tick: normal HP heal vs Vital Mana (modifier_wc_blue)
+  local c1 = setmetatable({
+   GetParent = function() return heroHp end,
+   GetCaster = function() return heroHp end,
+   GetAbility = function() return nil end,
+   StartIntervalThink = function() end,
+  }, { __index = cocoonCls })
+  c1:OnCreated({ heal_pct = 35 })
+  c1:OnIntervalThink()
+  assert(heroHp._healed > 0 and heroHp._gaveMana == 0, "Lich G2 cocoon: must heal HP on normal hero")
+  heroHp._blue = true
+  heroHp._healed = 0
+  c1:OnIntervalThink()
+  assert(heroHp._gaveMana > 0 and heroHp._healed == 0, "Lich G2 cocoon: must restore Vital Mana when modifier_wc_blue is active")
+ end
+
  print("[WC] R6 systems pure-Lua self-tests passed")
 end
 
