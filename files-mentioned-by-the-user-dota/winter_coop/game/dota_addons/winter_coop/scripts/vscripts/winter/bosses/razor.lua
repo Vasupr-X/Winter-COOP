@@ -757,6 +757,7 @@ function Razor.startRecoveryPhase(mgr, st, opts)
  end
 
  if not beginNextFlight(nil) then return false end
+ st.lastRecoveryAt = GameRules:GetGameTime()
 
  Driver.think(mgr, st, DoUniqueString("razor_recovery"), function()
   local ok, res = pcall(function()
@@ -1545,13 +1546,15 @@ function Razor.init()
    local bState = mgr.bosses:getBoss("razor")
    local targets = Driver.tick(mgr, bState, world, now)
    if st.recoveryActive then return end
-   if targets and Razor.countLiveGenerators(st) > 0 and now >= (st.nextRecoveryAt or 0) then
+   if targets and Razor.countLiveGenerators(st) > 0 and (not st.lastRecoveryAt or now >= (st.nextRecoveryAt or 0)) then
     local hpPct = st.boss.GetHealthPercent and st.boss:GetHealthPercent() or 100
     for _, thr in ipairs(Razor.CFG.recoveryHpThresholds or {}) do
      if hpPct <= thr and not st.recoveryThresholdsUsed[thr] then
-      st.recoveryThresholdsUsed[thr] = true
-      Razor.startRecoveryPhase(mgr, st)
-      return
+      if Razor.startRecoveryPhase(mgr, st) then
+       st.recoveryThresholdsUsed[thr] = true
+       st.lastRecoveryAt = now
+       return
+      end
      end
     end
    end

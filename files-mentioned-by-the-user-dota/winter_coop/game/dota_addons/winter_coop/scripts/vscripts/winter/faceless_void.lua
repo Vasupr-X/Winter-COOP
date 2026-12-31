@@ -317,7 +317,10 @@ function M.cast(m,e,h,on)
          if not BossImmunity.isBoss(v) then
           v:AddNewModifier(h,a,"modifier_stunned",{duration=stunDur})
          end
-         X.hurt(h,a,v,dmg)
+         h._wcTimeLockLandingActive=true
+         local okTL,errTL=pcall(X.hurt,h,a,v,dmg)
+         h._wcTimeLockLandingActive=false
+         if not okTL then error(errTL,0) end
         end
        end
       end

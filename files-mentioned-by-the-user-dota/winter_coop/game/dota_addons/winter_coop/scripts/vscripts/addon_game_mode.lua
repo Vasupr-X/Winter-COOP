@@ -872,6 +872,43 @@ function Activate()
        local src=(inf.GetCaster and inf:GetCaster()) or atk
        local b=sfStat(src,"templar_assassin_11")
        if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="templar_assassin_meld" then
+       local b=sfStat(atk,"templar_assassin_5")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="pudge_rot" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[2]==1) then
+        local b=sfStat(atk,"pudge_4")
+        if b>0 then ft.damage=ft.damage+b*0.2 end
+       end
+      elseif infName=="earth_spirit_boulder_smash" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and (m.on[1]==1 or m.on[2]==1)) then
+        local b=sfStat(atk,"earth_spirit_1")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="earth_spirit_geomagnetic_grip" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[3]==1) then
+        local b=sfStat(atk,"earth_spirit_9")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="brewmaster_cinder_brew" then
+       local b=sfStat(atk,"brewmaster_5")
+       if b>0 then
+        -- UNVERIFIED_L3: confirm brewmaster_cinder_brew duration & tick interval in live Dota 2.
+        local dur=(inf.GetSpecialValueFor and tonumber(inf:GetSpecialValueFor("duration"))) or 0
+        if dur<=0 then dur=3.0 end
+        ft.damage=ft.damage+b*(1.0/dur)
+       end
+      elseif infName=="drow_ranger_marksmanship" then
+       -- UNVERIFIED_L3: confirm Marksmanship proc sets entindex_inflictor_const in SetDamageFilter.
+       local b=sfStat(atk,"drow_ranger_11")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="faceless_void_time_lock" and not atk._wcTimeLockLandingActive then
+       -- UNVERIFIED_L3: confirm Time Lock proc sets entindex_inflictor_const in SetDamageFilter.
+       local b=sfStat(atk,"faceless_void_9")
+       if b>0 then ft.damage=ft.damage+b end
       end
      end)
      if not okSf then logFilterError("filter.sf_dmg",errSf) end
@@ -993,6 +1030,55 @@ function Activate()
       end
      elseif isEnemy and (modName=="modifier_drow_ranger_frost_arrows_slow" or (abName=="drow_ranger_frost_arrows" and modName:lower():find("slow",1,true))) then
       -- Centralized in winter.second_drow.applyFrostSlowBonus (called from gifts.lua & second_drow.lua) to prevent duplicate application.
+     elseif rawDur>0 then
+      -- Additional R8 0-gift / native modifier duration & stun snowflakes (all UNVERIFIED_L3 for exact Valve modifier names).
+      local mCaster=G.mods and caster.GetPlayerOwnerID and G.mods[caster:GetPlayerOwnerID()]
+      if abName=="lich_sinister_gaze" and isEnemy then
+       local b=sfStat(caster,"lich_9")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="primal_beast_pulverize" and isEnemy and modName=="modifier_primal_beast_pulverize" and not (mCaster and mCaster.on and mCaster.on[4]==1) then
+       local b=sfStat(caster,"primal_beast_15")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="primal_beast_uproar" and parent==caster and modName=="modifier_primal_beast_uproar_roared_self" then
+       local b=sfStat(caster,"primal_beast_12")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="lycan_shapeshift" and parent==caster and modName=="modifier_lycan_shapeshift" then
+       local b=sfStat(caster,"lycan_9")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="lycan_howl" and isEnemy and not (mCaster and mCaster.on and mCaster.on[1]==1) then
+       local b=sfStat(caster,"lycan_6")
+       if b>0 then ft.duration=rawDur+b end
+      elseif (abName=="pudge_meat_shield" or abName=="pudge_flesh_heap") and parent==caster and modName=="modifier_pudge_flesh_heap_block" then
+       local b=sfStat(caster,"pudge_9")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="pudge_dismember" and isEnemy then
+       local b=sfStat(caster,"pudge_13")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="juggernaut_omni_slash" and parent==caster and modName=="modifier_juggernaut_omnislash" and not (mCaster and mCaster.on and mCaster.on[4]==1) then
+       local b=sfStat(caster,"juggernaut_12")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="puck_phase_shift" and parent==caster and not (mCaster and mCaster.on and mCaster.on[3]==1) then
+       local b=sfStat(caster,"puck_8")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="puck_dream_coil" and isEnemy and modName=="modifier_puck_coiled" and not (mCaster and mCaster.on and mCaster.on[4]==1) then
+       local b=sfStat(caster,"puck_13")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="faceless_void_chronosphere" and modName=="modifier_faceless_void_chronosphere_freeze" and not (mCaster and mCaster.on and mCaster.on[3]==1) then
+       local b=sfStat(caster,"faceless_void_12")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="sven_storm_bolt" and isEnemy and (modName=="modifier_sven_storm_bolt" or modName:lower():find("stun",1,true)) and not (mCaster and mCaster.on and mCaster.on[1]==1) then
+       local b=sfStat(caster,"sven_2")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="techies_suicide" and isEnemy and modName:lower():find("stun",1,true) and not (mCaster and mCaster.on and mCaster.on[3]==1) then
+       local b=sfStat(caster,"techies_10")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="earth_spirit_rolling_boulder" and isEnemy and modName:lower():find("stun",1,true) and not (mCaster and mCaster.on and mCaster.on[4]==1) then
+       local b=sfStat(caster,"earth_spirit_6")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="batrider_flaming_lasso" and isEnemy and not (mCaster and mCaster.on and mCaster.on[4]==1) then
+       local b=sfStat(caster,"batrider_14")
+       if b>0 then ft.duration=rawDur+b end
+      end
      end
     end)
     if not okSfMod then logFilterError("filter.sf_mod",errSfMod) end
