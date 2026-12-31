@@ -68,3 +68,67 @@
 
 ## 9. Точка продолжения и команды
 См. [`simulation/HANDOFF.md`](../HANDOFF.md) §7 (`test_sim_lab.py -v`, `bench_policies_pkg9.lua`, `tools/run_validators.ps1`, `lab_server.py`).
+
+---
+
+## 10. VPS Checkpoint (2026-12-30) — Stage5 `seed10` & Linux-портируемость `sim_runner.lua:571`
+- **Актуальный SHA ветки `experiment/wc-simulation`:** `823cb3e9443b4a00970a95543b2ac9de2dc010bf` (`docs-owner-authority-and-proposals`; база `development` @ `9e2bbd7`, дельта дизайна Dec29 `origin/chore/design-dec29:docs/design/Winter_Coop_R7_Design_Delta_2026-12-29.md` @ `22823d5`; основная команда подтверждает отдельные live-гейты до любого переноса Package 9).
+- **Фактические данные по `Stage5 seed10`:**
+  - Два контролируемых прогона завершились **`VICTORY`**, ровно **`4440` кадров**, время **`212–215 с`** (99% одного ядра CPU) при лимите тестового набора `120 с`.
+  - **Эталонный хэш паритета:** **`d41a0756df7b9fb2`** (обязателен к точному сохранению при любых оптимизациях).
+  - Профиль Lua: `hasDeclared` (`simulation/lua/s2_adapter.lua:2110-2118`) ~5%, `buildUnitObs` ~4%, `isFiniteNum` ~4% (плоский профиль; риски кэширования `DeclareFunctions` и возможные JIT-аборты `pcall` зафиксированы).
+  - **Дефект Linux-портируемости (`simulation/lua/sim_runner.lua:567-573`, строка `571`):** функция `ensureParentDir(filePath)` жёстко использует синтаксис Windows `cmd.exe` (`os.execute('if not exist "' .. dir .. '" mkdir "' .. dir .. '" >nul 2>nul')` с заменой `/` на `\`), что вызывает ошибку `/bin/sh` на Linux VPS. Исправления ещё **не вносились**.
+- **Текущие ограничения:**
+  - Не менять таймаут `120 с` и пороги тестов; не менять геймплей, баланс и механики (дизайн утверждает только владелец); не обучать модели на устаревших механиках.
+  - Сохранять исходные датасеты, прогоны, модели и тесты; не выполнять `git push` до независимого ревью; без доступа к игре и `WcDotaBridge`.
+- **Отклонённая команда (зафиксировано без обхода):**
+  - `/home/agy/wc/access/wc-run qa luajit -e "local r = os.execute('if not exist \"a\" mkdir \"a\"'); print('rc='..tostring(r))"` — отклонена проверкой разрешений (inline-выполнение `luajit -e` с кавычками/подкомандой).
+- **Следующее безопасное воспроизведение и шаг:**
+  - Воспроизвести ошибку `ensureParentDir` (`sim_runner.lua:571`) в `~/wc/qa` через изолированный файловый регрессионный тест (`pytest` / отдельный Lua-скрипт без inline `luajit -e` и без записи в исходные `simulation/runs/`), затем подготовить минимальный кроссплатформенный фикс `ensureParentDir` (POSIX `mkdir -p` при `package.config:sub(1,1) ~= "\\"`) и передать на независимое ревью с проверкой хэш-паритета `d41a0756df7b9fb2`.
+- **Выполнено (2026-12-30, локальный коммит без пуша):**
+  - Делегирован и принят минимальный POSIX-фикс `ensureParentDir` в `simulation/lua/sim_runner.lua:567-582` (`env_sync linuxfix` `id=d63af2a7-10aa-4601-ba5e-151be38fb510`; независимое ревью `reviewer linuxfix` `id=e205ed44-1d14-4297-a62f-a2c5502f6f2f` — **`PASS`**).
+  - Проверен локальный тест `pytest -q simulation/python/tests/test_trace_directory.py` (`1 passed in 0.28s`, `L2_MOCK_LUA`) и `git diff --check` (`exit=0`, `L1_STATIC`).
+  - Закоммичены **только** `simulation/lua/sim_runner.lua` и `simulation/python/tests/test_trace_directory.py` в ветку `experiment/wc-simulation`: коммит **`68a1488`** (`fix-linux-trace-directory`, `2 files changed, 42 insertions(+), 4 deletions(-)`).
+  - `simulation/handoffs/coordinator.md` оставлен незакоммиченным (unstaged); `git push` не выполнялся. Далее: ожидание указаний на публикацию и профилирование оставшихся ~87% CPU `Stage5 seed10` (эталонный хэш `d41a0756df7b9fb2`).
+
+---
+
+## 11. Поручение Winter Coop R8 — План координатора Simulation Lab (2026-12-30)
+- **Ветка и HEAD:** `experiment/wc-simulation` @ `b562f61` (синхронизировано с `origin/experiment/wc-simulation`; база дизайн-дельты Dec29: `origin/chore/design-dec29` @ `22823d5`).
+- **Ключевой принцип R8:** **Приоритет достоверности среды выше приоритета обучения**; ближайшая комплексная контрольная точка — **достоверная симуляция полного первого акта** (выбор героев → 3 стычки → эвакуации → торговые передышки → развитие билдов → Ogre Duo).
+- **Границы ответственности:** изолированная лабораторная ветка `experiment/wc-simulation`, без доработки производственного игрового кода (баги реальной игры — воспроизводимым отчётом основной команде), без слияния с игровой веткой, без удаления прежних моделей/результатов, без повторного глобального аудита, без расширения инфраструктуры без нужды, без Codex без существенной тех. необходимости, без выдачи симуляции за L3/L4.
+- **Очередь треков R8 (по приоритету):**
+  1. **`R8-T1` (Достоверность среды — Акт I, `env_sync` + `hero_audit`):** сверка симуляции Акта I с дельтой Dec29 / модульной БЗ R8 (эвакуация с 1–4 гряволами/освобождением/Старым Годом/единственной открытой зоной, экономика/звёзды/смерти/возрождение, 13 разрешённых целей Chen, Ogre Duo, отсутствие скрытых заглушек).
+  2. **`R8-T2` (Производительность и стабильность QA, `env_sync`):** профилирование оставшихся ~87% CPU `Stage5 seed10` (`212–215 с` vs лимит `120 с`, эталонный хэш `d41a0756df7b9fb2`) без изменения таймаутов и геймплея.
+  3. **`R8-T3` (Эвакуация и герои/противники, `heroes_director_ml` + `horde_ml` + `boss_ml`):** отдельное исследование и улучшение поведения героев при эвакуации (освобождение от гряволов, безопасный маршрут, помощь отстающим, прикрытие, высокая плотность) без упрощения механик; далее — обучение героев/семейств/боссов/режиссёра только после подтверждения достоверности среды.
+  4. **`R8-T4` (Аналитика и визуализатор, `viewer_lab`):** развитие просмотрщика (послематчевая статистика, анализ поведения ИИ, техническая лаборатория, хроника интересных происшествий с точной привязкой к событиям/реплею).
+- **Формат итогового отчёта R8:** сравнительные результаты, реплеи, интересные происшествия, выявленные проблемы, конкретные улучшения поведения ИИ, а также отдельные разделы с **ограничениями достоверности** и **предложениями для дальнейших исследований**.
+- **Выполнено в `R8-T1` (Раунд 1 `FAIL` → исправления → Раунд 2 `PASS` от `wc-reviewer` `12c2002f-ad95-47f8-b61e-61eb17e72fe1`):**
+  - Оформлен аудит достоверности Акта I: `simulation/docs/R8_ACT1_FIDELITY_AUDIT.md`.
+  - В `simulation/lua/wc_runtime.lua` реализован runtime-срез достоверной эвакуации (`startEvacuation({ liveEnemies = true })`, `getEvacuationStats()`, активный бой/спавн, density-scaled nav-clamped обход врагов, достижимый melee/ranged peel, сброс `h.deathPlace`, тройная независимая проверка `allSafeDetached`, полный rollback/cleanup при `reset`/ошибках, 100% обратная совместимость `legacy`).
+  - Добавлен и пройден поведенческий тест `simulation/python/tests/test_r8_evacuation.py` (`1 passed in 4.59s`), `test_trace_directory.py` (`1 passed`), `isolation_no_main_game_edits` (`1 passed`), `git diff --check` (`exit 0`), локальный коммит `r8-t1-live-evacuation-runtime` (без пуша).
+  - **Обновлённые главные приоритеты владельца (2026-12-30):**
+    1. Достоверность симуляции игровых механик (**`R8-T1b` ЗАВЕРШЁН**: `sim_runner.lua` `--act1-campaign --r8-evac` до `manager:finish()`, `wc-reviewer` Раунд 2 `PASS`, `2 passed in 44.24s`, локальный коммит `r8-t1b-act1-live-evacuation-runner`).
+    2. Полноценное управление героями, способностями и предметами (**`R8-T1c` / `ACT1-SIM-02` ЗАВЕРШЁН (базовый срез)**: `tryEvacAbilityOrItem` + `execGuardedCast` + `clampPosNav` в `wc_runtime.lua`, `evac_ability_casts`/`evac_item_casts` в `sim_runner.lua`, `wc-reviewer` Раунд 2 `PASS`, `2 passed in 43.53s`, локальный коммит `r8-t1c-evacuation-abilities-and-items`).
+    3. Командное взаимодействие и поведение при эвакуации (**`R8-T3` парный сравнительный прогон Акта I ЗАВЕРШЁН**, коммит `r8-t3-act1-evac-comparison-and-chronicle`, `0` ошибок, 1 vCPU):
+       - `v1_classic` (`seed=901`): `legacy=VICTORY(21d)` vs `r8_evac=VICTORY(18d, peak=80, casts=18+0)`.
+       - `v2_core` (`seed=902`): `legacy=TIMEOUT(23d)` vs `r8_evac=TIMEOUT(17d, peak=68, casts=4+0)`.
+       - `v4_control_burst` (`seed=903`): `legacy=TIMEOUT(17d)` vs `r8_evac=VICTORY(13d, peak=67, casts=18+0)`.
+       - Артефакты: `r8_act1_evac_comparison.json`, `r8_act1_chronicle.json` (11 записей), реплей `demo_r8_act1_v2_core_live_evac.json`.
+       - Выявлено: `evac_item_casts=0` (в Акте I экономика не закупает `Phase Boots`/`Blink`/`Force Staff`, поэтому активные предметы побега не задействуются).
+    4. Просмотрщик и каталог (`R8-T4`, коммит `r8-t4-catalog-r8-replays-and-artifacts-test`): `lab_server.py` теперь автоматически публикует `demo_r8_*.json` в Saved Traces (`test_r8_artifacts_and_catalog_discovery` `1 passed in 0.11s`). Codex не привлекался.
+    5. Сравнительное исследование полного стека ИИ на достоверном Акте I (`R8-T5`, коммит `r8-t5-act1-fullstack-ai-comparison-and-replay`, `9/9` прогонов, `0` ошибок, `1 vCPU`):
+       - `baseline_scripted`: `3/3 VICTORY`, `0` wipes, `mean_deaths=16.67`, `mean_dmg=122164`, `evac_ally_rescues=246.7`.
+       - `fullstack_gen2_heroes`: `1/3 VICTORY` (`2 TIMEOUT` на `ogre_duo`), `0` wipes, `mean_deaths=12.0` (-28%), `evac_ally_rescues=376.0` (+52%).
+       - `fullstack_pkg9v1_heroes`: `0/3 VICTORY` (`3 TIMEOUT` на `ogre_duo`), `0` wipes, `mean_deaths=13.33` (-20%), `evac_ally_rescues=387.3` (+57%).
+       - Вывод: обученные политики героев лучше выживают и активнее спасают союзников при эвакуации, но слишком консервативно кайтят на `Ogre Duo` вместо фокуса DPS (на `v2_core` `pkg9v1` нанёс `139 664` урона > базовых `121 034`, но не продавил щит/лечение за 180 с). Артефакты: `r8_act1_ai_stack_comparison.json`, реплей `demo_r8_act1_fullstack_ai_live_evac.json`.
+       - Отрицательный A/B-эксперимент (`A5 KITE_SAFE_SPACE` center-pull при `dist > 1100`): откачен, т.к. ухудшил `v4_control_burst` (`VICTORY` → `TIMEOUT` на `fullstack_gen2_heroes`). Подтверждено: причина таймаутов на `Ogre Duo` — не зажим в углах, а распределение действий/фокус-DPS весов политики на боссе (нужно дообучение героев с босс-сценариями).
+       - Диагностика `Ogre Duo` (`d7edb3b`, `r8_ogre_duo_timeout_diagnosis.json`): `gen2_lua` залипает в `EVADE` (`2760` тиков ≈ 45% всех тиков → `TIMEOUT`, `Brute=12796`, `Mage=608`). Первый прогон дообучения (`task-671`, `25` апдейтов, `2 vCPU`, `ogre_duo,treant,enigma,trolls`) сохранил дообученные веса в `heroes_r8_boss_v1.pt` (upd 85).
+       - Экспорт и парный бенчмарк `exported_hero_policy_r8_boss_v1.lua` (`upd 85`, паритет `actor_diff=2.639e-07`, `200/200` argmax, `r8_boss_v1_upd85_eval.json`, `0` ошибок):
+         - `v1_classic` (`seed=921`, Act I `--r8-evac`): `gen2_lua` `TIMEOUT` (`allyRescues=375`) → **`r8_boss_v1_upd85` `VICTORY`** (`allyRescues=437`, +16.5%).
+         - `v4_control_burst` (`seed=922`, Act I `--r8-evac`): `gen2_lua` `TIMEOUT` (`allyRescues=248`) → `r8_boss_v1_upd85` `TIMEOUT` (`allyRescues=291`, +17.3%).
+         - Вывод: целевое дообучение на боссах перевело `v1_classic` в `VICTORY` и сохранило/усилило спасение союзников при эвакуации; прежние модели сохранены.
+    4. Индивидуальное поведение боссов и противников.
+    5. Сравнительные эксперименты и обучение моделей.
+    - *`R8-T2` (производительность `Stage5 seed10`) переведена во второстепенные: заниматься только если реально тормозит эксперименты, не тратить ресурсы ради формального лимита `120 с`.*
+    - *Лимит ресурсов VPS (2026-12-30):* учитывать параллельную работу основной команды; запускать **не более одного тяжёлого вычислительного эксперимента одновременно**, первоначально ограничивая **2 vCPU**, контролировать память и нагрузку.

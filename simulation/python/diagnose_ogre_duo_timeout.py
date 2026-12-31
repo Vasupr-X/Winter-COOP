@@ -34,6 +34,7 @@ local modes = {
   { name = 'scripted', mode = 'scripted', path = nil },
   { name = 'gen2_lua', mode = 'lua_policy', path = 'simulation/lua/exported_hero_policy_gen2.lua' },
   { name = 'pkg9v1_lua', mode = 'lua_policy', path = 'simulation/lua/exported_hero_policy_pkg9_v1.lua' },
+  { name = 'r8_boss_v1', mode = 'lua_policy', path = 'simulation/lua/exported_hero_policy_r8_boss_v1.lua' },
 }
 
 local out = {}

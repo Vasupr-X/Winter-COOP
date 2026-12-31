@@ -1,0 +1,71 @@
+{
+  "schema": "r8_boss_v1_upd85_eval_v1",
+  "parity": {
+    "num_samples": 200,
+    "seed": 12345,
+    "atol": 1e-05,
+    "max_abs_diff": 2.638968610302328e-07,
+    "mean_abs_diff": 3.157966587094357e-08,
+    "argmax_matches": 200,
+    "argmax_agreement": 1.0,
+    "draft_max_abs_diff": 3.121338443268229e-08,
+    "draft_mean_abs_diff": 5.550797357017579e-09,
+    "draft_argmax_matches": 200,
+    "draft_argmax_agreement": 1.0,
+    "passed": true
+  },
+  "rows": [
+    {
+      "preset": "v1_classic",
+      "seed": 921,
+      "policy": "gen2_lua",
+      "outcome": "TIMEOUT",
+      "hero_deaths": 13,
+      "wipes": 0,
+      "total_damage_dealt": 96935.4,
+      "evac_ally_rescues": 375,
+      "evac_ability_casts": 13,
+      "evac_all_cleared_detached": true,
+      "runtime_errors": 0
+    },
+    {
+      "preset": "v1_classic",
+      "seed": 921,
+      "policy": "r8_boss_v1_upd85",
+      "outcome": "VICTORY",
+      "hero_deaths": 14,
+      "wipes": 0,
+      "total_damage_dealt": 94408.8,
+      "evac_ally_rescues": 437,
+      "evac_ability_casts": 12,
+      "evac_all_cleared_detached": true,
+      "runtime_errors": 0
+    },
+    {
+      "preset": "v4_control_burst",
+      "seed": 922,
+      "policy": "gen2_lua",
+      "outcome": "TIMEOUT",
+      "hero_deaths": 13,
+      "wipes": 0,
+      "total_damage_dealt": 149909.0,
+      "evac_ally_rescues": 248,
+      "evac_ability_casts": 38,
+      "evac_all_cleared_detached": false,
+      "runtime_errors": 0
+    },
+    {
+      "preset": "v4_control_burst",
+      "seed": 922,
+      "policy": "r8_boss_v1_upd85",
+      "outcome": "TIMEOUT",
+      "hero_deaths": 13,
+      "wipes": 0,
+      "total_damage_dealt": 122874.0,
+      "evac_ally_rescues": 291,
+      "evac_ability_casts": 28,
+      "evac_all_cleared_detached": true,
+      "runtime_errors": 0
+    }
+  ]
+}

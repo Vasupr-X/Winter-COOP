@@ -148,51 +148,170 @@
   },
   {
     "actionCounts": {
-      "ATK_NEAR": 274,
+      "ATK_NEAR": 347,
       "BOLT": 5,
       "COIL": 1,
-      "DASH": 3,
-      "EVADE": 104,
+      "DASH": 5,
+      "EVADE": 634,
       "GODSTR": 1,
       "JAUNT:escape_burst": 2,
-      "JAUNT:escape_hazard": 1,
-      "JAUNT:flank_reposition": 1,
+      "JAUNT:escape_hazard": 2,
+      "JAUNT:flank_reposition": 4,
       "JAUNT:kite_reposition": 1,
-      "JAUNT:safe_end_of_flight": 1,
-      "JINADA": 6,
+      "JAUNT:safe_end_of_flight": 2,
+      "JINADA": 14,
       "OMNI": 1,
-      "ORB": 6,
-      "PEEL": 1513,
-      "PHASE": 8,
-      "RIFT": 4,
+      "ORB": 11,
+      "PEEL": 2991,
+      "PHASE": 17,
+      "RIFT": 5,
       "SHADOW": 4,
       "TOSS": 8,
-      "WARCRY": 11,
+      "WARCRY": 9,
       "WARD": 1
     },
-    "damageDealt": 29072,
-    "elapsed": 49,
-    "heroDeaths": 0,
+    "damageDealt": 43543,
+    "elapsed": 180,
+    "heroDeaths": 4,
     "name": "pkg9v1_lua",
-    "outcome": "VICTORY",
+    "outcome": "WIPE",
     "snaps": [
       {
         "aliveHeroes": 4,
-        "bruteHp": 7211,
+        "bruteHp": 6596,
         "bruteShield": false,
-        "dmg": 20412,
+        "dmg": 21659,
         "mageEmbrace": false,
-        "mageHp": 0,
+        "mageHp": 2572,
+        "t": 30
+      },
+      {
+        "aliveHeroes": 3,
+        "bruteHp": 1562,
+        "bruteShield": false,
+        "dmg": 33275,
+        "mageEmbrace": false,
+        "mageHp": 762,
+        "t": 60
+      },
+      {
+        "aliveHeroes": 2,
+        "bruteHp": 2658,
+        "bruteShield": false,
+        "dmg": 38032,
+        "mageEmbrace": false,
+        "mageHp": 2120,
+        "t": 90
+      },
+      {
+        "aliveHeroes": 1,
+        "bruteHp": 3599,
+        "bruteShield": false,
+        "dmg": 42387,
+        "mageEmbrace": false,
+        "mageHp": 2618,
+        "t": 120
+      },
+      {
+        "aliveHeroes": 1,
+        "bruteHp": 5319,
+        "bruteShield": false,
+        "dmg": 43229,
+        "mageEmbrace": false,
+        "mageHp": 2493,
+        "t": 150
+      },
+      {
+        "aliveHeroes": 0,
+        "bruteHp": 8369,
+        "bruteShield": false,
+        "dmg": 43543,
+        "mageEmbrace": false,
+        "mageHp": 2491,
+        "t": 180
+      }
+    ]
+  },
+  {
+    "actionCounts": {
+      "ATK_NEAR": 1177,
+      "BOLT": 5,
+      "COIL": 2,
+      "DASH": 9,
+      "EVADE": 2760,
+      "GODSTR": 1,
+      "JAUNT:flank_reposition": 1,
+      "JAUNT:safe_end_of_flight": 1,
+      "JINADA": 6,
+      "OMNI": 1,
+      "ORB": 11,
+      "PEEL": 2187,
+      "PHASE": 8,
+      "RIFT": 3,
+      "SHADOW": 9,
+      "TOSS": 9,
+      "WARCRY": 10,
+      "WARD": 1
+    },
+    "damageDealt": 44970,
+    "elapsed": 180,
+    "heroDeaths": 2,
+    "name": "r8_boss_v1",
+    "outcome": "TIMEOUT",
+    "snaps": [
+      {
+        "aliveHeroes": 4,
+        "bruteHp": 9242,
+        "bruteShield": false,
+        "dmg": 19441,
+        "mageEmbrace": false,
+        "mageHp": 2331,
         "t": 30
       },
       {
         "aliveHeroes": 4,
-        "bruteHp": 0,
+        "bruteHp": 7635,
         "bruteShield": false,
-        "dmg": 29072,
+        "dmg": 30589,
         "mageEmbrace": false,
-        "mageHp": 0,
-        "t": 49
+        "mageHp": 3039,
+        "t": 60
+      },
+      {
+        "aliveHeroes": 4,
+        "bruteHp": 9393,
+        "bruteShield": false,
+        "dmg": 35112,
+        "mageEmbrace": false,
+        "mageHp": 854,
+        "t": 90
+      },
+      {
+        "aliveHeroes": 3,
+        "bruteHp": 10616,
+        "bruteShield": false,
+        "dmg": 38360,
+        "mageEmbrace": false,
+        "mageHp": 2755,
+        "t": 120
+      },
+      {
+        "aliveHeroes": 2,
+        "bruteHp": 11034,
+        "bruteShield": false,
+        "dmg": 42616,
+        "mageEmbrace": false,
+        "mageHp": 1298,
+        "t": 150
+      },
+      {
+        "aliveHeroes": 2,
+        "bruteHp": 12796,
+        "bruteShield": false,
+        "dmg": 44970,
+        "mageEmbrace": false,
+        "mageHp": 608,
+        "t": 180
       }
     ]
   }

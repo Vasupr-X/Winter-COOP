@@ -1,0 +1,2142 @@
+{
+  "config": {
+    "scenarios": "ogre_duo,treant,enigma,trolls",
+    "team_presets": "v1_classic,v2_core,v4_control_burst",
+    "updates": 25,
+    "steps_per_update": 48,
+    "num_workers": 2,
+    "seed": 404,
+    "domain_rand": true,
+    "order_cadence": 0.2,
+    "max_time": 90.0,
+    "gamma": 0.92,
+    "gae_lambda": 0.95,
+    "clip_eps": 0.2,
+    "vf_coef": 0.5,
+    "ent_start": 0.03,
+    "ent_end": 0.01,
+    "max_grad_norm": 0.5,
+    "lr": 0.001,
+    "draft_lr": 0.003,
+    "anneal_lr": true,
+    "ppo_epochs": 4,
+    "minibatch_size": 256,
+    "hidden_dim": 64,
+    "draft_hidden_dim": 32,
+    "eval_every": 5,
+    "eval_seeds": "5100..5102",
+    "torch_threads": 2,
+    "request_timeout": 60.0,
+    "worker_script": "/home/agy/wc/lab/simulation/lua/rl_worker.lua",
+    "workdir": "/home/agy/wc/lab",
+    "luajit_exe": null,
+    "horde_policy_path": "/home/agy/wc/lab/simulation/lua/exported_horde_policy.lua",
+    "resume_from": "simulation/artifacts/generations/heroes_gen2_18hero_best.pt",
+    "checkpoint_out": "simulation/artifacts/generations/heroes_r8_boss_v1.pt",
+    "metrics_out": "simulation/artifacts/r8_hero_boss_finetune_metrics.json",
+    "export_lua_out": "simulation/lua/exported_hero_policy_r8_boss_v1.lua"
+  },
+  "summary": {
+    "wall_time_s": 264.12,
+    "total_env_steps": 25440,
+    "total_agent_transitions": 51433,
+    "best_update": 60,
+    "best_eval_score": 0.10177130056292998,
+    "final_checkpoint": "/home/agy/wc/lab/simulation/artifacts/generations/heroes_r8_boss_v1.pt",
+    "best_checkpoint": "/home/agy/wc/lab/simulation/artifacts/generations/heroes_r8_boss_v1_best.pt",
+    "lua_export": {
+      "lua_path": "/home/agy/wc/lab/simulation/lua/exported_hero_policy_r8_boss_v1.lua",
+      "parity": {
+        "num_samples": 200,
+        "seed": 12345,
+        "atol": 1e-05,
+        "max_abs_diff": 2.602321020894749e-07,
+        "mean_abs_diff": 3.1696269545623993e-08,
+        "argmax_matches": 200,
+        "argmax_agreement": 1.0,
+        "draft_max_abs_diff": 3.3515890562885176e-08,
+        "draft_mean_abs_diff": 6.524305211407664e-09,
+        "draft_argmax_matches": 200,
+        "draft_argmax_agreement": 1.0,
+        "passed": true
+      }
+    }
+  },
+  "history": [
+    {
+      "update": 61,
+      "elapsed_s": 9.06,
+      "update_s": 8.847,
+      "env_steps": 96,
+      "transitions": 96,
+      "lr": 0.001,
+      "ent_coef": 0.03,
+      "draft_baseline": 0.0791,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": -0.0026015285208509376,
+        "value_loss": 0.5834403783082962,
+        "entropy": 1.5095266997814178,
+        "approx_kl": 0.00022713125993807648,
+        "explained_var": 0.7671963189933755
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 62,
+      "elapsed_s": 23.172,
+      "update_s": 14.111,
+      "env_steps": 96,
+      "transitions": 46,
+      "lr": 0.0009625,
+      "ent_coef": 0.029166666666666667,
+      "draft_baseline": 0.0791,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": -0.010315165941036541,
+        "value_loss": 0.42593301087617874,
+        "entropy": 1.831435352563858,
+        "approx_kl": 0.0005987688364257338,
+        "explained_var": 0.1843138652347286
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 63,
+      "elapsed_s": 30.702,
+      "update_s": 7.531,
+      "env_steps": 96,
+      "transitions": 8,
+      "lr": 0.000925,
+      "ent_coef": 0.028333333333333332,
+      "draft_baseline": 0.0338,
+      "draft_loss": -0.4822,
+      "ppo": {
+        "policy_loss": -0.03976129088550806,
+        "value_loss": 2.3249606490135193,
+        "entropy": 0.872065931558609,
+        "approx_kl": 0.0037489477545022964,
+        "explained_var": -0.010531590547428138
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": -0.12387522,
+        "mean_episode_reward": -5.9460105599999995,
+        "win_rate": 0.0,
+        "mean_sim_time": 70.3,
+        "outcomes": {
+          "wipe": 1
+        },
+        "metrics": {
+          "r_combat_progress": 0.1053281035830619,
+          "r_survival_dodge": -0.11909122345276878,
+          "r_teamwork_role": 0.2182084690553742,
+          "r_ability_usage": 0.0104885993485342,
+          "hazard_dodge_rate": 0.120879,
+          "hazard_exposure_rate": 0.302932,
+          "ability_casts": 34.0,
+          "ally_heals_or_peels": 0.0,
+          "hero_deaths": 4.0,
+          "enemy_kills": 15.0,
+          "victory": 0.0
+        },
+        "action_counts": [
+          14,
+          2,
+          13,
+          13,
+          10,
+          6,
+          0,
+          0,
+          0,
+          5
+        ],
+        "action_distribution": [
+          0.2222222222222222,
+          0.031746031746031744,
+          0.20634920634920634,
+          0.20634920634920634,
+          0.15873015873015872,
+          0.09523809523809523,
+          0.0,
+          0.0,
+          0.0,
+          0.07936507936507936
+        ]
+      }
+    },
+    {
+      "update": 64,
+      "elapsed_s": 34.039,
+      "update_s": 3.336,
+      "env_steps": 96,
+      "transitions": 186,
+      "lr": 0.0008874999999999999,
+      "ent_coef": 0.0275,
+      "draft_baseline": 0.0213,
+      "draft_loss": -0.1659,
+      "ppo": {
+        "policy_loss": 0.0007434384934903449,
+        "value_loss": 2.4447522163391113,
+        "entropy": 1.311448186635971,
+        "approx_kl": 0.00040496309884474613,
+        "explained_var": 0.5520611163161547
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.15930715212765958,
+        "mean_episode_reward": 14.974872300000001,
+        "win_rate": 0.0,
+        "mean_sim_time": 75.25,
+        "outcomes": {
+          "wipe": 1
+        },
+        "metrics": {
+          "r_combat_progress": 0.12252939864864881,
+          "r_survival_dodge": -0.09943598191441448,
+          "r_teamwork_role": 0.17220720720720736,
+          "r_ability_usage": 0.02004504504504504,
+          "hazard_dodge_rate": 0.188525,
+          "hazard_exposure_rate": 0.277027,
+          "ability_casts": 78.0,
+          "ally_heals_or_peels": 30.0,
+          "hero_deaths": 4.0,
+          "enemy_kills": 105.0,
+          "victory": 0.0
+        },
+        "action_counts": [
+          107,
+          124,
+          13,
+          5,
+          5,
+          12,
+          39,
+          44,
+          14,
+          17
+        ],
+        "action_distribution": [
+          0.28157894736842104,
+          0.3263157894736842,
+          0.034210526315789476,
+          0.013157894736842105,
+          0.013157894736842105,
+          0.031578947368421054,
+          0.10263157894736842,
+          0.11578947368421053,
+          0.03684210526315789,
+          0.04473684210526316
+        ]
+      }
+    },
+    {
+      "update": 65,
+      "elapsed_s": 37.382,
+      "update_s": 3.343,
+      "env_steps": 96,
+      "transitions": 133,
+      "lr": 0.00085,
+      "ent_coef": 0.026666666666666665,
+      "draft_baseline": 0.0213,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": -0.0026933953817671608,
+        "value_loss": 0.9176338762044907,
+        "entropy": 1.5646576583385468,
+        "approx_kl": 0.0003346184530528262,
+        "explained_var": 0.4506299649175668
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 66,
+      "elapsed_s": 60.541,
+      "update_s": 9.896,
+      "env_steps": 96,
+      "transitions": 270,
+      "lr": 0.0008125000000000001,
+      "ent_coef": 0.025833333333333333,
+      "draft_baseline": 0.0213,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": -0.09682034770958126,
+        "value_loss": 0.3832978066056967,
+        "entropy": 1.4711737930774689,
+        "approx_kl": 0.003981608797403169,
+        "explained_var": 0.7195542682564073
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 67,
+      "elapsed_s": 70.157,
+      "update_s": 9.616,
+      "env_steps": 96,
+      "transitions": 106,
+      "lr": 0.0007750000000000001,
+      "ent_coef": 0.025,
+      "draft_baseline": 0.0213,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": -0.007853105257897841,
+        "value_loss": 0.5126602277159691,
+        "entropy": 1.690345138311386,
+        "approx_kl": 0.0003319462693980313,
+        "explained_var": 0.5214337470051131
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 68,
+      "elapsed_s": 73.774,
+      "update_s": 3.617,
+      "env_steps": 96,
+      "transitions": 163,
+      "lr": 0.0007375000000000001,
+      "ent_coef": 0.024166666666666666,
+      "draft_baseline": 0.0032,
+      "draft_loss": -0.2045,
+      "ppo": {
+        "policy_loss": -0.005827122687168007,
+        "value_loss": 0.46248801052570343,
+        "entropy": 1.2573923468589783,
+        "approx_kl": 0.0005682178484536643,
+        "explained_var": 0.20334003167550263
+      },
+      "completed_episodes": {
+        "num_episodes": 2,
+        "mean_step_reward": 0.09026187539893615,
+        "mean_episode_reward": 16.969232575,
+        "win_rate": 0.0,
+        "mean_sim_time": 55.475,
+        "outcomes": {
+          "wipe": 2
+        },
+        "metrics": {
+          "r_combat_progress": 0.12023347120826267,
+          "r_survival_dodge": -0.13683522946830787,
+          "r_teamwork_role": 0.1001160158460666,
+          "r_ability_usage": 0.02291850594227504,
+          "hazard_dodge_rate": 0.1442828,
+          "hazard_exposure_rate": 0.3607245,
+          "ability_casts": 65.0,
+          "ally_heals_or_peels": 89.5,
+          "hero_deaths": 4.0,
+          "enemy_kills": 44.5,
+          "victory": 0.0
+        },
+        "action_counts": [
+          283,
+          122,
+          161,
+          41,
+          56,
+          70,
+          294,
+          324,
+          58,
+          102
+        ],
+        "action_distribution": [
+          0.1872931833223031,
+          0.08074123097286565,
+          0.10655195234943746,
+          0.027134348113831898,
+          0.037061548643282594,
+          0.04632693580410324,
+          0.19457313037723362,
+          0.21442753143613502,
+          0.03838517538054269,
+          0.06750496360026473
+        ]
+      }
+    },
+    {
+      "update": 69,
+      "elapsed_s": 77.008,
+      "update_s": 3.234,
+      "env_steps": 96,
+      "transitions": 192,
+      "lr": 0.0007,
+      "ent_coef": 0.023333333333333334,
+      "draft_baseline": 0.0032,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": 0.00016013719020224748,
+        "value_loss": 0.44722799956798553,
+        "entropy": 1.3315541744232178,
+        "approx_kl": 0.0005303331890900154,
+        "explained_var": 0.1297503461105578
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 70,
+      "elapsed_s": 82.455,
+      "update_s": 5.447,
+      "env_steps": 96,
+      "transitions": 192,
+      "lr": 0.0006625,
+      "ent_coef": 0.0225,
+      "draft_baseline": 0.0032,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": -0.005253175351147776,
+        "value_loss": 0.3940071314573288,
+        "entropy": 1.38221076130867,
+        "approx_kl": 0.0006387746070686262,
+        "explained_var": -0.3343494248759711
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 71,
+      "elapsed_s": 104.529,
+      "update_s": 11.98,
+      "env_steps": 96,
+      "transitions": 143,
+      "lr": 0.000625,
+      "ent_coef": 0.021666666666666667,
+      "draft_baseline": 0.0032,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": 0.000310931379692736,
+        "value_loss": 1.1917066872119904,
+        "entropy": 1.407475471496582,
+        "approx_kl": 0.0002098517961712787,
+        "explained_var": 0.5538667182890383
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 72,
+      "elapsed_s": 123.379,
+      "update_s": 18.85,
+      "env_steps": 96,
+      "transitions": 37,
+      "lr": 0.0005875,
+      "ent_coef": 0.020833333333333336,
+      "draft_baseline": -0.0185,
+      "draft_loss": -0.2383,
+      "ppo": {
+        "policy_loss": -0.006164992500310551,
+        "value_loss": 0.7979202717542648,
+        "entropy": 1.5395743250846863,
+        "approx_kl": 0.00030804525704297703,
+        "explained_var": 0.32665347913542697
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.03570600409638555,
+        "mean_episode_reward": 2.9635983400000008,
+        "win_rate": 0.0,
+        "mean_sim_time": 50.65,
+        "outcomes": {
+          "wipe": 1
+        },
+        "metrics": {
+          "r_combat_progress": 0.09984222958579884,
+          "r_survival_dodge": -0.09007461177514789,
+          "r_teamwork_role": 0.06881656804733723,
+          "r_ability_usage": 0.01964497041420118,
+          "hazard_dodge_rate": 0.265823,
+          "hazard_exposure_rate": 0.233728,
+          "ability_casts": 63.0,
+          "ally_heals_or_peels": 67.0,
+          "hero_deaths": 4.0,
+          "enemy_kills": 48.0,
+          "victory": 0.0
+        },
+        "action_counts": [
+          64,
+          62,
+          59,
+          3,
+          14,
+          43,
+          33,
+          78,
+          24,
+          17
+        ],
+        "action_distribution": [
+          0.16120906801007556,
+          0.1561712846347607,
+          0.1486146095717884,
+          0.007556675062972292,
+          0.03526448362720403,
+          0.10831234256926953,
+          0.08312342569269521,
+          0.1964735516372796,
+          0.060453400503778336,
+          0.042821158690176324
+        ]
+      }
+    },
+    {
+      "update": 73,
+      "elapsed_s": 125.767,
+      "update_s": 2.389,
+      "env_steps": 96,
+      "transitions": 189,
+      "lr": 0.00055,
+      "ent_coef": 0.02,
+      "draft_baseline": -0.0556,
+      "draft_loss": -0.4089,
+      "ppo": {
+        "policy_loss": -0.0013978734178063945,
+        "value_loss": 0.8594594150781631,
+        "entropy": 1.458772748708725,
+        "approx_kl": 0.0002808072518967891,
+        "explained_var": 0.40771727447352213
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": -0.13921525221052633,
+        "mean_episode_reward": -13.225448960000001,
+        "win_rate": 0.0,
+        "mean_sim_time": 55.2,
+        "outcomes": {
+          "wipe": 1
+        },
+        "metrics": {
+          "r_combat_progress": 0.030803263557692303,
+          "r_survival_dodge": -0.19093811254807688,
+          "r_teamwork_role": 0.03447115384615404,
+          "r_ability_usage": 0.01125,
+          "hazard_dodge_rate": 0.0111111,
+          "hazard_exposure_rate": 0.447115,
+          "ability_casts": 17.0,
+          "ally_heals_or_peels": 15.0,
+          "hero_deaths": 4.0,
+          "enemy_kills": 0.0,
+          "victory": 0.0
+        },
+        "action_counts": [
+          38,
+          19,
+          109,
+          10,
+          11,
+          6,
+          18,
+          13,
+          6,
+          9
+        ],
+        "action_distribution": [
+          0.1589958158995816,
+          0.0794979079497908,
+          0.4560669456066946,
+          0.04184100418410042,
+          0.04602510460251046,
+          0.02510460251046025,
+          0.07531380753138076,
+          0.05439330543933055,
+          0.02510460251046025,
+          0.03765690376569038
+        ]
+      }
+    },
+    {
+      "update": 74,
+      "elapsed_s": 128.808,
+      "update_s": 3.04,
+      "env_steps": 96,
+      "transitions": 248,
+      "lr": 0.0005124999999999999,
+      "ent_coef": 0.01916666666666667,
+      "draft_baseline": -0.0514,
+      "draft_loss": 0.0352,
+      "ppo": {
+        "policy_loss": -0.00029154337405468134,
+        "value_loss": 0.7180070728063583,
+        "entropy": 1.6030839383602142,
+        "approx_kl": 0.00012459990375646157,
+        "explained_var": 0.7101174851661707
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.23656420404624276,
+        "mean_episode_reward": 40.925607299999996,
+        "win_rate": 0.0,
+        "mean_sim_time": 29.2,
+        "outcomes": {
+          "wipe": 1
+        },
+        "metrics": {
+          "r_combat_progress": 0.08933973258928571,
+          "r_survival_dodge": -0.04238722607142858,
+          "r_teamwork_role": 0.19401785714285696,
+          "r_ability_usage": 0.012232142857142856,
+          "hazard_dodge_rate": 0.111111,
+          "hazard_exposure_rate": 0.0401786,
+          "ability_casts": 43.0,
+          "ally_heals_or_peels": 194.0,
+          "hero_deaths": 4.0,
+          "enemy_kills": 6.0,
+          "victory": 0.0
+        },
+        "action_counts": [
+          99,
+          108,
+          45,
+          8,
+          93,
+          67,
+          28,
+          225,
+          47,
+          57
+        ],
+        "action_distribution": [
+          0.1274131274131274,
+          0.138996138996139,
+          0.05791505791505792,
+          0.010296010296010296,
+          0.11969111969111969,
+          0.08622908622908623,
+          0.036036036036036036,
+          0.28957528957528955,
+          0.06048906048906049,
+          0.07335907335907337
+        ]
+      }
+    },
+    {
+      "update": 75,
+      "elapsed_s": 135.961,
+      "update_s": 7.153,
+      "env_steps": 96,
+      "transitions": 233,
+      "lr": 0.000475,
+      "ent_coef": 0.018333333333333333,
+      "draft_baseline": -0.0893,
+      "draft_loss": -0.4063,
+      "ppo": {
+        "policy_loss": -0.0009849664341152753,
+        "value_loss": 0.5977714508771896,
+        "entropy": 1.5939548909664154,
+        "approx_kl": 0.0001504652724928779,
+        "explained_var": 0.6680780012028913
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": -0.18098937790697675,
+        "mean_episode_reward": -15.5650865,
+        "win_rate": 0.0,
+        "mean_sim_time": 14.9,
+        "outcomes": {
+          "wipe": 1
+        },
+        "metrics": {
+          "r_combat_progress": 0.04909098837209303,
+          "r_survival_dodge": -0.36042920651162796,
+          "r_teamwork_role": 0.11825581395348846,
+          "r_ability_usage": 0.012093023255813955,
+          "hazard_dodge_rate": 0.0,
+          "hazard_exposure_rate": 0.813953,
+          "ability_casts": 8.0,
+          "ally_heals_or_peels": 0.0,
+          "hero_deaths": 4.0,
+          "enemy_kills": 0.0,
+          "victory": 0.0
+        },
+        "action_counts": [
+          29,
+          59,
+          23,
+          5,
+          9,
+          0,
+          5,
+          0,
+          3,
+          4
+        ],
+        "action_distribution": [
+          0.2116788321167883,
+          0.4306569343065693,
+          0.1678832116788321,
+          0.0364963503649635,
+          0.06569343065693431,
+          0.0,
+          0.0364963503649635,
+          0.0,
+          0.021897810218978103,
+          0.029197080291970802
+        ]
+      }
+    },
+    {
+      "update": 76,
+      "elapsed_s": 151.643,
+      "update_s": 4.152,
+      "env_steps": 96,
+      "transitions": 96,
+      "lr": 0.0004375,
+      "ent_coef": 0.0175,
+      "draft_baseline": -0.0893,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": -0.002979011944262311,
+        "value_loss": 0.823179617524147,
+        "entropy": 1.4695467948913574,
+        "approx_kl": 9.87158459793136e-05,
+        "explained_var": 0.2587960791479983
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 77,
+      "elapsed_s": 155.875,
+      "update_s": 4.232,
+      "env_steps": 96,
+      "transitions": 90,
+      "lr": 0.0004,
+      "ent_coef": 0.01666666666666667,
+      "draft_baseline": -0.0893,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": -0.0015079255538390512,
+        "value_loss": 0.59811732172966,
+        "entropy": 1.5974092781543732,
+        "approx_kl": 0.00010365578997756364,
+        "explained_var": 0.4832445817250228
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 78,
+      "elapsed_s": 158.397,
+      "update_s": 2.522,
+      "env_steps": 96,
+      "transitions": 72,
+      "lr": 0.0003624999999999999,
+      "ent_coef": 0.01583333333333333,
+      "draft_baseline": -0.0875,
+      "draft_loss": 0.0084,
+      "ppo": {
+        "policy_loss": -0.0009593303216712812,
+        "value_loss": 0.22063259780406952,
+        "entropy": 1.506407082080841,
+        "approx_kl": 0.00014739669859409332,
+        "explained_var": 0.36899595633784
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.17855491922222225,
+        "mean_episode_reward": 16.06994273,
+        "win_rate": 0.0,
+        "mean_sim_time": 70.15,
+        "outcomes": {
+          "wipe": 1
+        },
+        "metrics": {
+          "r_combat_progress": 0.08148384428879318,
+          "r_survival_dodge": -0.01527074772844828,
+          "r_teamwork_role": 0.16187500000000046,
+          "r_ability_usage": 0.015818965517241382,
+          "hazard_dodge_rate": 1.0,
+          "hazard_exposure_rate": 0.0,
+          "ability_casts": 61.0,
+          "ally_heals_or_peels": 7.0,
+          "hero_deaths": 4.0,
+          "enemy_kills": 24.0,
+          "victory": 0.0
+        },
+        "action_counts": [
+          35,
+          155,
+          14,
+          15,
+          18,
+          60,
+          8,
+          98,
+          30,
+          28
+        ],
+        "action_distribution": [
+          0.07592190889370933,
+          0.3362255965292842,
+          0.03036876355748373,
+          0.03253796095444685,
+          0.039045553145336226,
+          0.1301518438177874,
+          0.01735357917570499,
+          0.21258134490238612,
+          0.0650759219088937,
+          0.06073752711496746
+        ]
+      }
+    },
+    {
+      "update": 79,
+      "elapsed_s": 162.319,
+      "update_s": 3.922,
+      "env_steps": 96,
+      "transitions": 175,
+      "lr": 0.000325,
+      "ent_coef": 0.015000000000000001,
+      "draft_baseline": -0.0869,
+      "draft_loss": -0.1527,
+      "ppo": {
+        "policy_loss": -0.0014234357435323197,
+        "value_loss": 1.0426032543182373,
+        "entropy": 1.61014124751091,
+        "approx_kl": 0.00010984105665556854,
+        "explained_var": 0.6239340148583032
+      },
+      "completed_episodes": {
+        "num_episodes": 2,
+        "mean_step_reward": 0.09434094174089067,
+        "mean_episode_reward": 18.718925154999994,
+        "win_rate": 0.0,
+        "mean_sim_time": 57.949999999999996,
+        "outcomes": {
+          "timeout": 1,
+          "wipe": 1
+        },
+        "metrics": {
+          "r_combat_progress": 0.10959709144086181,
+          "r_survival_dodge": -0.1666576615005062,
+          "r_teamwork_role": 0.12105046269519981,
+          "r_ability_usage": 0.018536726431463275,
+          "hazard_dodge_rate": 0.10667905000000001,
+          "hazard_exposure_rate": 0.41349749999999996,
+          "ability_casts": 70.5,
+          "ally_heals_or_peels": 151.0,
+          "hero_deaths": 2.0,
+          "enemy_kills": 5.5,
+          "victory": 0.0
+        },
+        "action_counts": [
+          133,
+          166,
+          229,
+          14,
+          30,
+          89,
+          94,
+          305,
+          71,
+          128
+        ],
+        "action_distribution": [
+          0.10563939634630659,
+          0.1318506751389992,
+          0.181890389197776,
+          0.011119936457505957,
+          0.023828435266084195,
+          0.07069102462271644,
+          0.07466243050039714,
+          0.24225575853852263,
+          0.056393963463065924,
+          0.10166799046862589
+        ]
+      }
+    },
+    {
+      "update": 80,
+      "elapsed_s": 176.258,
+      "update_s": 13.938,
+      "env_steps": 96,
+      "transitions": 288,
+      "lr": 0.0002875,
+      "ent_coef": 0.014166666666666668,
+      "draft_baseline": -0.0869,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": 0.007344719837419689,
+        "value_loss": 0.9386537149548531,
+        "entropy": 1.5361428558826447,
+        "approx_kl": 0.0001283391611650586,
+        "explained_var": 0.5481945686516662
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 81,
+      "elapsed_s": 189.912,
+      "update_s": 3.249,
+      "env_steps": 96,
+      "transitions": 306,
+      "lr": 0.00025,
+      "ent_coef": 0.013333333333333332,
+      "draft_baseline": -0.0869,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": -0.006590277887880802,
+        "value_loss": 0.694152232259512,
+        "entropy": 1.4516767412424088,
+        "approx_kl": 0.00013705415017284395,
+        "explained_var": 0.5418659475607555
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 82,
+      "elapsed_s": 195.194,
+      "update_s": 5.282,
+      "env_steps": 96,
+      "transitions": 286,
+      "lr": 0.00021250000000000002,
+      "ent_coef": 0.0125,
+      "draft_baseline": -0.1142,
+      "draft_loss": -0.3221,
+      "ppo": {
+        "policy_loss": -0.003613449865952134,
+        "value_loss": 0.32380616664886475,
+        "entropy": 1.5528290271759033,
+        "approx_kl": 9.315002250787074e-05,
+        "explained_var": 0.7659256140385424
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": -0.11036011568345322,
+        "mean_episode_reward": -15.340056079999998,
+        "win_rate": 0.0,
+        "mean_sim_time": 36.75,
+        "outcomes": {
+          "wipe": 1
+        },
+        "metrics": {
+          "r_combat_progress": 0.051273165059523805,
+          "r_survival_dodge": -0.23911642327380955,
+          "r_teamwork_role": 0.05845238095238106,
+          "r_ability_usage": 0.015119047619047619,
+          "hazard_dodge_rate": 0.0217391,
+          "hazard_exposure_rate": 0.565476,
+          "ability_casts": 17.0,
+          "ally_heals_or_peels": 49.0,
+          "hero_deaths": 4.0,
+          "enemy_kills": 4.0,
+          "victory": 0.0
+        },
+        "action_counts": [
+          91,
+          105,
+          50,
+          18,
+          10,
+          39,
+          86,
+          60,
+          41,
+          38
+        ],
+        "action_distribution": [
+          0.1691449814126394,
+          0.19516728624535315,
+          0.09293680297397769,
+          0.03345724907063197,
+          0.01858736059479554,
+          0.0724907063197026,
+          0.15985130111524162,
+          0.11152416356877323,
+          0.0762081784386617,
+          0.07063197026022305
+        ]
+      }
+    },
+    {
+      "update": 83,
+      "elapsed_s": 212.229,
+      "update_s": 17.035,
+      "env_steps": 96,
+      "transitions": 294,
+      "lr": 0.00017500000000000005,
+      "ent_coef": 0.011666666666666669,
+      "draft_baseline": -0.1142,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": 0.04212841088883579,
+        "value_loss": 0.7007923573255539,
+        "entropy": 1.586135596036911,
+        "approx_kl": 8.203678930840397e-05,
+        "explained_var": 0.4750982972082244
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 84,
+      "elapsed_s": 232.118,
+      "update_s": 19.888,
+      "env_steps": 96,
+      "transitions": 282,
+      "lr": 0.00013749999999999995,
+      "ent_coef": 0.010833333333333334,
+      "draft_baseline": -0.116,
+      "draft_loss": -0.031,
+      "ppo": {
+        "policy_loss": -0.03883405157830566,
+        "value_loss": 0.47387464344501495,
+        "entropy": 1.5288269221782684,
+        "approx_kl": 8.347407286635189e-05,
+        "explained_var": 0.4964075134416056
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.1174292266666666,
+        "mean_episode_reward": 63.05949471999996,
+        "win_rate": 0.0,
+        "mean_sim_time": 72.95,
+        "outcomes": {
+          "wipe": 1
+        },
+        "metrics": {
+          "r_combat_progress": 0.07264492221601489,
+          "r_survival_dodge": -0.03759929959031658,
+          "r_teamwork_role": 0.07385474860335199,
+          "r_ability_usage": 0.008528864059590318,
+          "hazard_dodge_rate": 0.0882353,
+          "hazard_exposure_rate": 0.0651769,
+          "ability_casts": 58.0,
+          "ally_heals_or_peels": 526.0,
+          "hero_deaths": 4.0,
+          "enemy_kills": 13.0,
+          "victory": 0.0
+        },
+        "action_counts": [
+          371,
+          546,
+          417,
+          48,
+          74,
+          216,
+          71,
+          629,
+          144,
+          221
+        ],
+        "action_distribution": [
+          0.13554987212276215,
+          0.19948849104859334,
+          0.15235659481183778,
+          0.0175374497625137,
+          0.02703690171720862,
+          0.07891852393131166,
+          0.025940811107051515,
+          0.22981366459627328,
+          0.052612349287541105,
+          0.08074534161490683
+        ]
+      }
+    },
+    {
+      "update": 85,
+      "elapsed_s": 254.144,
+      "update_s": 22.026,
+      "env_steps": 96,
+      "transitions": 288,
+      "lr": 9.999999999999998e-05,
+      "ent_coef": 0.010000000000000002,
+      "draft_baseline": -0.116,
+      "draft_loss": 0.0,
+      "ppo": {
+        "policy_loss": 0.03583371138665825,
+        "value_loss": 0.6163524724543095,
+        "entropy": 1.5314925909042358,
+        "approx_kl": 0.00014214287512004375,
+        "explained_var": 0.5893788736098573
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    }
+  ],
+  "eval_history": [
+    {
+      "update": 65,
+      "total_transitions": 47483,
+      "summary": {
+        "num_episodes": 3,
+        "mean_step_reward": 0.09799613715582019,
+        "mean_episode_reward": 105.4108369900001,
+        "win_rate": 0.0,
+        "mean_sim_time": 54.73333333333333,
+        "outcomes": {
+          "timeout": 1,
+          "wipe": 2
+        },
+        "metrics": {
+          "r_combat_progress": 0.035985041192342415,
+          "r_survival_dodge": -0.07616433834766025,
+          "r_teamwork_role": 0.14302171316838885,
+          "r_ability_usage": 0.004214383171360647,
+          "hazard_dodge_rate": 0.020124466666666667,
+          "hazard_exposure_rate": 0.19634716666666666,
+          "ability_casts": 51.0,
+          "ally_heals_or_peels": 720.3333333333334,
+          "hero_deaths": 3.0,
+          "enemy_kills": 3.3333333333333335,
+          "victory": 0.0
+        },
+        "action_counts": [
+          732,
+          0,
+          99,
+          34,
+          153,
+          0,
+          1272,
+          2668,
+          0,
+          0
+        ],
+        "action_distribution": [
+          0.14764017749092376,
+          0.0,
+          0.019967728922952805,
+          0.006857603872529245,
+          0.030859217426381605,
+          0.0,
+          0.25655506252521176,
+          0.5381202097620008,
+          0.0,
+          0.0
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5100,
+          "scenario": "ogre_duo",
+          "team_preset": "v1_classic",
+          "hero_strategy": "balanced",
+          "horde_mode": "baseline",
+          "mixed_learned_count": 4,
+          "outcome": "timeout",
+          "victory": false,
+          "sim_time": 90.0,
+          "env_steps": 450,
+          "agent_steps": 1800,
+          "total_reward": 199.79135557000023,
+          "mean_step_reward": 0.11099519753888902,
+          "metrics": {
+            "r_combat_progress": 0.03427040110968107,
+            "r_survival_dodge": -0.07712358466703917,
+            "r_teamwork_role": 0.15077224398433128,
+            "r_ability_usage": 0.003883603805260211,
+            "hazard_dodge_rate": 0.0551378,
+            "hazard_exposure_rate": 0.223839,
+            "ability_casts": 79.0,
+            "ally_heals_or_peels": 1413.0,
+            "hero_deaths": 1.0,
+            "enemy_kills": 1.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            243,
+            0,
+            55,
+            10,
+            82,
+            0,
+            846,
+            1803,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.07996051332675222,
+            0.0,
+            0.01809805857189865,
+            0.003290556103981573,
+            0.0269825600526489,
+            0.0,
+            0.2783810463968411,
+            0.5932872655478776,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        },
+        {
+          "seed": 5101,
+          "scenario": "treant",
+          "team_preset": "v1_classic",
+          "hero_strategy": "deathball",
+          "horde_mode": "lua_policy",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 32.2,
+          "env_steps": 161,
+          "agent_steps": 644,
+          "total_reward": 122.46890270000009,
+          "mean_step_reward": 0.19016910357142872,
+          "metrics": {
+            "r_combat_progress": 0.047288101852517965,
+            "r_survival_dodge": -0.017020270701438835,
+            "r_teamwork_role": 0.1846762589928063,
+            "r_ability_usage": 0.005323741007194244,
+            "hazard_dodge_rate": 0.0,
+            "hazard_exposure_rate": 0.0143885,
+            "ability_casts": 41.0,
+            "ally_heals_or_peels": 468.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 6.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            330,
+            0,
+            24,
+            12,
+            41,
+            0,
+            101,
+            526,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.3191489361702128,
+            0.0,
+            0.02321083172147002,
+            0.01160541586073501,
+            0.039651837524177946,
+            0.0,
+            0.097678916827853,
+            0.5087040618955513,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        },
+        {
+          "seed": 5102,
+          "scenario": "enigma",
+          "team_preset": "v1_classic",
+          "hero_strategy": "kiting_split",
+          "horde_mode": "baseline",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 42.0,
+          "env_steps": 210,
+          "agent_steps": 840,
+          "total_reward": -6.027747299999997,
+          "mean_step_reward": -0.0071758896428571394,
+          "metrics": {
+            "r_combat_progress": 0.026396620614828212,
+            "r_survival_dodge": -0.13434915967450275,
+            "r_teamwork_role": 0.093616636528029,
+            "r_ability_usage": 0.0034358047016274863,
+            "hazard_dodge_rate": 0.0052356,
+            "hazard_exposure_rate": 0.350814,
+            "ability_casts": 33.0,
+            "ally_heals_or_peels": 280.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 3.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            159,
+            0,
+            20,
+            12,
+            30,
+            0,
+            325,
+            339,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.17966101694915254,
+            0.0,
+            0.022598870056497175,
+            0.013559322033898305,
+            0.03389830508474576,
+            0.0,
+            0.3672316384180791,
+            0.38305084745762713,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        }
+      ]
+    },
+    {
+      "update": 70,
+      "total_transitions": 48406,
+      "summary": {
+        "num_episodes": 3,
+        "mean_step_reward": 0.059655106540215996,
+        "mean_episode_reward": 63.20077782000013,
+        "win_rate": 0.0,
+        "mean_sim_time": 47.800000000000004,
+        "outcomes": {
+          "timeout": 1,
+          "wipe": 2
+        },
+        "metrics": {
+          "r_combat_progress": 0.04122745970009457,
+          "r_survival_dodge": -0.13310858855524113,
+          "r_teamwork_role": 0.15679470571121626,
+          "r_ability_usage": 0.005253987316772093,
+          "hazard_dodge_rate": 0.010411866666666667,
+          "hazard_exposure_rate": 0.34978713333333333,
+          "ability_casts": 40.666666666666664,
+          "ally_heals_or_peels": 642.3333333333334,
+          "hero_deaths": 3.6666666666666665,
+          "enemy_kills": 5.333333333333333,
+          "victory": 0.0
+        },
+        "action_counts": [
+          228,
+          260,
+          86,
+          28,
+          111,
+          0,
+          592,
+          2195,
+          0,
+          0
+        ],
+        "action_distribution": [
+          0.06514285714285714,
+          0.07428571428571429,
+          0.02457142857142857,
+          0.008,
+          0.031714285714285716,
+          0.0,
+          0.16914285714285715,
+          0.6271428571428571,
+          0.0,
+          0.0
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5100,
+          "scenario": "ogre_duo",
+          "team_preset": "v1_classic",
+          "hero_strategy": "balanced",
+          "horde_mode": "baseline",
+          "mixed_learned_count": 4,
+          "outcome": "timeout",
+          "victory": false,
+          "sim_time": 90.0,
+          "env_steps": 450,
+          "agent_steps": 1800,
+          "total_reward": 95.73194108000025,
+          "mean_step_reward": 0.053184411711111254,
+          "metrics": {
+            "r_combat_progress": 0.038419120425304876,
+            "r_survival_dodge": -0.1356051396341452,
+            "r_teamwork_role": 0.16579268292683053,
+            "r_ability_usage": 0.004359756097560975,
+            "hazard_dodge_rate": 0.026,
+            "hazard_exposure_rate": 0.38186,
+            "ability_casts": 59.0,
+            "ally_heals_or_peels": 1157.0,
+            "hero_deaths": 3.0,
+            "enemy_kills": 0.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            76,
+            127,
+            44,
+            6,
+            58,
+            0,
+            354,
+            1330,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.0380952380952381,
+            0.06365914786967418,
+            0.02205513784461153,
+            0.0030075187969924814,
+            0.029072681704260653,
+            0.0,
+            0.1774436090225564,
+            0.6666666666666666,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        },
+        {
+          "seed": 5101,
+          "scenario": "treant",
+          "team_preset": "v1_classic",
+          "hero_strategy": "deathball",
+          "horde_mode": "lua_policy",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 33.0,
+          "env_steps": 165,
+          "agent_steps": 660,
+          "total_reward": 111.44514321000011,
+          "mean_step_reward": 0.16885627759090927,
+          "metrics": {
+            "r_combat_progress": 0.04721486607142854,
+            "r_survival_dodge": -0.04417890076530614,
+            "r_teamwork_role": 0.18095238095238053,
+            "r_ability_usage": 0.00554421768707483,
+            "hazard_dodge_rate": 0.0,
+            "hazard_exposure_rate": 0.0935374,
+            "ability_casts": 40.0,
+            "ally_heals_or_peels": 639.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 8.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            123,
+            74,
+            26,
+            12,
+            35,
+            0,
+            110,
+            713,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.11253430924062215,
+            0.0677035681610247,
+            0.023787740164684355,
+            0.010978956999085087,
+            0.03202195791399817,
+            0.0,
+            0.10064043915827996,
+            0.6523330283623056,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        },
+        {
+          "seed": 5102,
+          "scenario": "enigma",
+          "team_preset": "v1_classic",
+          "hero_strategy": "kiting_split",
+          "horde_mode": "baseline",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 20.4,
+          "env_steps": 102,
+          "agent_steps": 408,
+          "total_reward": -17.574750829999996,
+          "mean_step_reward": -0.04307536968137254,
+          "metrics": {
+            "r_combat_progress": 0.0380483926035503,
+            "r_survival_dodge": -0.2195417252662721,
+            "r_teamwork_role": 0.1236390532544377,
+            "r_ability_usage": 0.005857988165680473,
+            "hazard_dodge_rate": 0.0052356,
+            "hazard_exposure_rate": 0.573964,
+            "ability_casts": 23.0,
+            "ally_heals_or_peels": 131.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 8.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            29,
+            59,
+            16,
+            10,
+            18,
+            0,
+            128,
+            152,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.0703883495145631,
+            0.14320388349514562,
+            0.038834951456310676,
+            0.024271844660194174,
+            0.043689320388349516,
+            0.0,
+            0.3106796116504854,
+            0.36893203883495146,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        }
+      ]
+    },
+    {
+      "update": 75,
+      "total_transitions": 49256,
+      "summary": {
+        "num_episodes": 3,
+        "mean_step_reward": 0.0518335825621665,
+        "mean_episode_reward": 72.31365445000004,
+        "win_rate": 0.0,
+        "mean_sim_time": 50.93333333333334,
+        "outcomes": {
+          "timeout": 1,
+          "wipe": 2
+        },
+        "metrics": {
+          "r_combat_progress": 0.039801839015535447,
+          "r_survival_dodge": -0.1279898196276545,
+          "r_teamwork_role": 0.1477911250898475,
+          "r_ability_usage": 0.005051170694114705,
+          "hazard_dodge_rate": 0.0151627,
+          "hazard_exposure_rate": 0.33789700000000006,
+          "ability_casts": 44.0,
+          "ally_heals_or_peels": 721.6666666666666,
+          "hero_deaths": 3.3333333333333335,
+          "enemy_kills": 5.666666666666667,
+          "victory": 0.0
+        },
+        "action_counts": [
+          124,
+          364,
+          95,
+          26,
+          118,
+          0,
+          809,
+          2421,
+          0,
+          0
+        ],
+        "action_distribution": [
+          0.03133687136719737,
+          0.09198888046499874,
+          0.024008086934546372,
+          0.006570634318928481,
+          0.02982057113975234,
+          0.0,
+          0.20444781400050543,
+          0.6118271417740713,
+          0.0,
+          0.0
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5100,
+          "scenario": "ogre_duo",
+          "team_preset": "v1_classic",
+          "hero_strategy": "balanced",
+          "horde_mode": "baseline",
+          "mixed_learned_count": 4,
+          "outcome": "timeout",
+          "victory": false,
+          "sim_time": 90.0,
+          "env_steps": 450,
+          "agent_steps": 1800,
+          "total_reward": 125.02279409000037,
+          "mean_step_reward": 0.06945710782777799,
+          "metrics": {
+            "r_combat_progress": 0.03850095461772854,
+            "r_survival_dodge": -0.11010567015235373,
+            "r_teamwork_role": 0.1540720221606655,
+            "r_ability_usage": 0.004113573407202215,
+            "hazard_dodge_rate": 0.0288889,
+            "hazard_exposure_rate": 0.311634,
+            "ability_casts": 61.0,
+            "ally_heals_or_peels": 1285.0,
+            "hero_deaths": 2.0,
+            "enemy_kills": 0.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            36,
+            167,
+            47,
+            4,
+            59,
+            0,
+            488,
+            1455,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.015957446808510637,
+            0.07402482269503546,
+            0.020833333333333332,
+            0.0017730496453900709,
+            0.026152482269503546,
+            0.0,
+            0.21631205673758866,
+            0.6449468085106383,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        },
+        {
+          "seed": 5101,
+          "scenario": "treant",
+          "team_preset": "v1_classic",
+          "hero_strategy": "deathball",
+          "horde_mode": "lua_policy",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 42.4,
+          "env_steps": 212,
+          "agent_steps": 848,
+          "total_reward": 109.49292008999973,
+          "mean_step_reward": 0.12911900954009403,
+          "metrics": {
+            "r_combat_progress": 0.04285616982532749,
+            "r_survival_dodge": -0.05432206346433765,
+            "r_teamwork_role": 0.16566229985443934,
+            "r_ability_usage": 0.005181950509461426,
+            "hazard_dodge_rate": 0.0113636,
+            "hazard_exposure_rate": 0.128093,
+            "ability_casts": 48.0,
+            "ally_heals_or_peels": 749.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 9.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            81,
+            116,
+            32,
+            12,
+            41,
+            0,
+            193,
+            814,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.06283941039565555,
+            0.0899922420480993,
+            0.02482544608223429,
+            0.009309542280837859,
+            0.03180760279286268,
+            0.0,
+            0.14972847168347556,
+            0.6314972847168348,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        },
+        {
+          "seed": 5102,
+          "scenario": "enigma",
+          "team_preset": "v1_classic",
+          "hero_strategy": "kiting_split",
+          "horde_mode": "baseline",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 20.4,
+          "env_steps": 102,
+          "agent_steps": 408,
+          "total_reward": -17.574750829999996,
+          "mean_step_reward": -0.04307536968137254,
+          "metrics": {
+            "r_combat_progress": 0.0380483926035503,
+            "r_survival_dodge": -0.2195417252662721,
+            "r_teamwork_role": 0.1236390532544377,
+            "r_ability_usage": 0.005857988165680473,
+            "hazard_dodge_rate": 0.0052356,
+            "hazard_exposure_rate": 0.573964,
+            "ability_casts": 23.0,
+            "ally_heals_or_peels": 131.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 8.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            7,
+            81,
+            16,
+            10,
+            18,
+            0,
+            128,
+            152,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.01699029126213592,
+            0.1966019417475728,
+            0.038834951456310676,
+            0.024271844660194174,
+            0.043689320388349516,
+            0.0,
+            0.3106796116504854,
+            0.36893203883495146,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        }
+      ]
+    },
+    {
+      "update": 80,
+      "total_transitions": 49977,
+      "summary": {
+        "num_episodes": 3,
+        "mean_step_reward": 0.04009267673723649,
+        "mean_episode_reward": 45.453898399999964,
+        "win_rate": 0.0,
+        "mean_sim_time": 49.73333333333333,
+        "outcomes": {
+          "wipe": 3
+        },
+        "metrics": {
+          "r_combat_progress": 0.04297910406435195,
+          "r_survival_dodge": -0.14744596231244167,
+          "r_teamwork_role": 0.1487536110536803,
+          "r_ability_usage": 0.005242970211324604,
+          "hazard_dodge_rate": 0.010736236666666668,
+          "hazard_exposure_rate": 0.3904706666666667,
+          "ability_casts": 38.666666666666664,
+          "ally_heals_or_peels": 642.3333333333334,
+          "hero_deaths": 4.0,
+          "enemy_kills": 6.333333333333333,
+          "victory": 0.0
+        },
+        "action_counts": [
+          86,
+          440,
+          92,
+          26,
+          88,
+          0,
+          441,
+          2185,
+          0,
+          0
+        ],
+        "action_distribution": [
+          0.02561048243001787,
+          0.13103037522334723,
+          0.0273972602739726,
+          0.007742703990470518,
+          0.026206075044669448,
+          0.0,
+          0.13132817153067303,
+          0.6506849315068494,
+          0.0,
+          0.0
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5100,
+          "scenario": "ogre_duo",
+          "team_preset": "v1_classic",
+          "hero_strategy": "balanced",
+          "horde_mode": "baseline",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 89.6,
+          "env_steps": 448,
+          "agent_steps": 1792,
+          "total_reward": 45.93730392000014,
+          "mean_step_reward": 0.02563465620535722,
+          "metrics": {
+            "r_combat_progress": 0.04345838254914677,
+            "r_survival_dodge": -0.1544674988907838,
+            "r_teamwork_role": 0.14551194539249218,
+            "r_ability_usage": 0.004692832764505119,
+            "hazard_dodge_rate": 0.0179641,
+            "hazard_exposure_rate": 0.430034,
+            "ability_casts": 47.0,
+            "ally_heals_or_peels": 1007.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 0.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            1,
+            230,
+            44,
+            4,
+            35,
+            0,
+            226,
+            1165,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.0005865102639296188,
+            0.1348973607038123,
+            0.025806451612903226,
+            0.002346041055718475,
+            0.020527859237536656,
+            0.0,
+            0.13255131964809383,
+            0.6832844574780058,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        },
+        {
+          "seed": 5101,
+          "scenario": "treant",
+          "team_preset": "v1_classic",
+          "hero_strategy": "deathball",
+          "horde_mode": "lua_policy",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 39.2,
+          "env_steps": 196,
+          "agent_steps": 784,
+          "total_reward": 108.02914210999977,
+          "mean_step_reward": 0.1377922730994895,
+          "metrics": {
+            "r_combat_progress": 0.047430537040358774,
+            "r_survival_dodge": -0.06832866278026913,
+            "r_teamwork_role": 0.17660687593422936,
+            "r_ability_usage": 0.005769805680119581,
+            "hazard_dodge_rate": 0.00900901,
+            "hazard_exposure_rate": 0.167414,
+            "ability_casts": 47.0,
+            "ally_heals_or_peels": 788.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 11.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            81,
+            120,
+            32,
+            12,
+            37,
+            0,
+            93,
+            866,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.0652699435938759,
+            0.09669621273166801,
+            0.0257856567284448,
+            0.009669621273166801,
+            0.029814665592264304,
+            0.0,
+            0.0749395648670427,
+            0.6978243352135375,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        },
+        {
+          "seed": 5102,
+          "scenario": "enigma",
+          "team_preset": "v1_classic",
+          "hero_strategy": "kiting_split",
+          "horde_mode": "baseline",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 20.4,
+          "env_steps": 102,
+          "agent_steps": 408,
+          "total_reward": -17.604750829999997,
+          "mean_step_reward": -0.043148899093137245,
+          "metrics": {
+            "r_combat_progress": 0.0380483926035503,
+            "r_survival_dodge": -0.2195417252662721,
+            "r_teamwork_role": 0.12414201183431935,
+            "r_ability_usage": 0.005266272189349113,
+            "hazard_dodge_rate": 0.0052356,
+            "hazard_exposure_rate": 0.573964,
+            "ability_casts": 22.0,
+            "ally_heals_or_peels": 132.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 8.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            4,
+            90,
+            16,
+            10,
+            16,
+            0,
+            122,
+            154,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.009708737864077669,
+            0.21844660194174756,
+            0.038834951456310676,
+            0.024271844660194174,
+            0.038834951456310676,
+            0.0,
+            0.2961165048543689,
+            0.3737864077669903,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        }
+      ]
+    },
+    {
+      "update": 85,
+      "total_transitions": 51433,
+      "summary": {
+        "num_episodes": 3,
+        "mean_step_reward": 0.06130708491937569,
+        "mean_episode_reward": 57.51232827000004,
+        "win_rate": 0.0,
+        "mean_sim_time": 48.599999999999994,
+        "outcomes": {
+          "wipe": 3
+        },
+        "metrics": {
+          "r_combat_progress": 0.04372867684208537,
+          "r_survival_dodge": -0.1298645020970051,
+          "r_teamwork_role": 0.15238253063749066,
+          "r_ability_usage": 0.005473967940783836,
+          "hazard_dodge_rate": 0.008008233333333333,
+          "hazard_exposure_rate": 0.3394303,
+          "ability_casts": 35.666666666666664,
+          "ally_heals_or_peels": 624.3333333333334,
+          "hero_deaths": 4.0,
+          "enemy_kills": 6.333333333333333,
+          "victory": 0.0
+        },
+        "action_counts": [
+          0,
+          523,
+          92,
+          26,
+          73,
+          0,
+          401,
+          2129,
+          0,
+          0
+        ],
+        "action_distribution": [
+          0.0,
+          0.16122071516646116,
+          0.02836004932182491,
+          0.008014796547472256,
+          0.02250308261405672,
+          0.0,
+          0.12361282367447596,
+          0.656288532675709,
+          0.0,
+          0.0
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5100,
+          "scenario": "ogre_duo",
+          "team_preset": "v1_classic",
+          "hero_strategy": "balanced",
+          "horde_mode": "baseline",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 89.6,
+          "env_steps": 448,
+          "agent_steps": 1792,
+          "total_reward": 46.354859160000174,
+          "mean_step_reward": 0.025867666941964382,
+          "metrics": {
+            "r_combat_progress": 0.04350526080869566,
+            "r_survival_dodge": -0.150718416521738,
+            "r_teamwork_role": 0.14279130434782683,
+            "r_ability_usage": 0.004730434782608694,
+            "hazard_dodge_rate": 0.0187891,
+            "hazard_exposure_rate": 0.41913,
+            "ability_casts": 41.0,
+            "ally_heals_or_peels": 967.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 0.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            0,
+            231,
+            44,
+            4,
+            24,
+            0,
+            224,
+            1130,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.0,
+            0.13940856970428486,
+            0.026554013277006638,
+            0.0024140012070006035,
+            0.01448400724200362,
+            0.0,
+            0.1351840675920338,
+            0.6819553409776705,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        },
+        {
+          "seed": 5101,
+          "scenario": "treant",
+          "team_preset": "v1_classic",
+          "hero_strategy": "deathball",
+          "horde_mode": "lua_policy",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 35.8,
+          "env_steps": 179,
+          "agent_steps": 716,
+          "total_reward": 143.42377747999993,
+          "mean_step_reward": 0.20031253837988816,
+          "metrics": {
+            "r_combat_progress": 0.048410871196850364,
+            "r_survival_dodge": -0.019334044976377942,
+            "r_teamwork_role": 0.19036220472440862,
+            "r_ability_usage": 0.006425196850393701,
+            "hazard_dodge_rate": 0.0,
+            "hazard_exposure_rate": 0.0251969,
+            "ability_casts": 44.0,
+            "ally_heals_or_peels": 774.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 11.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            0,
+            197,
+            32,
+            12,
+            33,
+            0,
+            57,
+            845,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.0,
+            0.16751700680272108,
+            0.027210884353741496,
+            0.01020408163265306,
+            0.02806122448979592,
+            0.0,
+            0.04846938775510204,
+            0.7185374149659864,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        },
+        {
+          "seed": 5102,
+          "scenario": "enigma",
+          "team_preset": "v1_classic",
+          "hero_strategy": "kiting_split",
+          "horde_mode": "baseline",
+          "mixed_learned_count": 4,
+          "outcome": "wipe",
+          "victory": false,
+          "sim_time": 20.4,
+          "env_steps": 102,
+          "agent_steps": 408,
+          "total_reward": -17.24165182999999,
+          "mean_step_reward": -0.04225895056372547,
+          "metrics": {
+            "r_combat_progress": 0.03926989852071007,
+            "r_survival_dodge": -0.21954104479289935,
+            "r_teamwork_role": 0.12399408284023651,
+            "r_ability_usage": 0.005266272189349113,
+            "hazard_dodge_rate": 0.0052356,
+            "hazard_exposure_rate": 0.573964,
+            "ability_casts": 22.0,
+            "ally_heals_or_peels": 132.0,
+            "hero_deaths": 4.0,
+            "enemy_kills": 8.0,
+            "victory": 0.0
+          },
+          "action_counts": [
+            0,
+            95,
+            16,
+            10,
+            16,
+            0,
+            120,
+            154,
+            0,
+            0
+          ],
+          "action_distribution": [
+            0.0,
+            0.23114355231143552,
+            0.038929440389294405,
+            0.024330900243309004,
+            0.038929440389294405,
+            0.0,
+            0.291970802919708,
+            0.3746958637469586,
+            0.0,
+            0.0
+          ],
+          "draft_count": 4
+        }
+      ]
+    }
+  ]
+}
