@@ -406,8 +406,11 @@ function M:OnAbilityExecuted(e)
  elseif k=="lich_frost_shield" then
   adjustNativeCooldown(h,a,"lich_7")
   local shieldBonus=sfStat(h,"lich_6")
-  if self:has("lich",2) and live(u) and u:IsRealHero() then
-   u:AddNewModifier(h,a,"modifier_wc_rescue",{duration=a:GetSpecialValueFor("duration")+shieldBonus})
+  if self:has("lich",2) and live(u) and u:IsRealHero() and not u:IsIllusion() and u:GetTeamNumber()==h:GetTeamNumber() then
+   local baseDur=(a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("duration"))) or 0
+   if baseDur<=0 then baseDur=5 end
+   local dur=math.max(0.1,baseDur+shieldBonus)
+   u:AddNewModifier(h,a,"modifier_wc_rescue",{duration=dur,heal_pct=25+sfStat(h,"lich_8")})
   end
   if shieldBonus~=0 and live(u) then
    -- UNVERIFIED_L3: confirm modifier_lich_frost_shield is already attached within 0.03s of OnAbilityExecuted.

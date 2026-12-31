@@ -85,6 +85,9 @@ function LinkModifiers.registerAll()
 
  -- Normal encounter standalone motion modifiers
  reg("modifier_wc_tiny_knockback", "winter/encounters/modifier_wc_tiny_knockback", motionH)
+ -- Lich Gift 2 (Frost Shield Cocoon) modifiers (Client-VM safe)
+ reg("modifier_wc_rescue", "winter/modifier_wc_rescue", motionNone)
+ reg("modifier_wc_rescue_cocoon", "winter/modifier_wc_rescue", motionNone)
 
  -- Evacuation Greevil modifiers
  reg("modifier_wc_greevil_free", "wc_evacuation", motionNone)
