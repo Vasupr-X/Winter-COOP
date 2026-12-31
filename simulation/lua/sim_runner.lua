@@ -496,7 +496,7 @@ local function inferEnemyCategory(u)
         return tostring(u.wcCategory)
     end
     if u.boss then return "boss" end
-    local role = inferRole(u)
+    local role = (HordeAI and HordeAI.inferRole and HordeAI.inferRole(u)) or "melee"
     if role == "captain" then return "captain" end
     if u.tags then
         if u.tags.summon == true or u.tags.split == true then return "boss_summon" end
