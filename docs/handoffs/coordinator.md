@@ -124,6 +124,12 @@
      - 2 типа юнитов (`npc_winter_walrus_small` — малый приручаемый без активных способностей; `npc_winter_walrus_large` — 6–8 больших прыгунов, 4.0с дуга, предсказуемая зона приземления без самонаведения, атакуемые в ближнем бою на всей дуге, не приручаются, без автоатак).
      - Заменили `meepo` в `Progression.NORMAL_POOL` (модули и регистрация `meepo` сохранены как отложенные в `deferredEncounterIds`).
      - Зарегистрированы в `Registry` и `WinterTestTools` (`247` действий, `L1_STATIC=PASS 11/0/1`, `L2_MOCK_LUA=PASS 99/0/1`).
+  4. **Независимое ревью `wc-reviewer` (`8e2e9755...`) по `6d0053b` и закрытие всех блокеров:**
+     - В `walrus.lua`: исправлены API `common.lua` (`E.clearSession`, `E.cancelBucket`, `E.scheduleTimer`), `mgr:queueGroup` (`unitKind`/`pool`), `setReinforcementPolicy` (`useActDensity=true`), `wcJumpReadyAt` stagger guard, сдвиг `j.startTime` на паузе, `u.wcBusy=true`, `E.groundPos`, `FindClearSpaceForUnit`, `TestTools` `label`/`ctx.tools:execute`/`onSpawn`.
+     - В `pack_common.lua`: `X.ordinary(u)` теперь отклоняет `u.wcUntameable` (Chen не может приручить `walrus_large`, `walrus_small` остаётся приручаемым).
+     - В `ogre_duo.lua`: исправлен `ipairs` по строковой карте `ctx.bruteBoss.patterns` → прямое масштабирование `ctx.bruteBoss.patterns.smash.cooldown = 2.8 * speedScale`.
+     - В `check_all_encounters.lua`: добавлен поведенческий L2-тест `-- 13. Walrus` (`onStart` + `mockArena.queue`, `X.ordinary`, `pickNextLanding`, `startJump -> cancelJump -> cleanup`).
+     - **Итог ревью:** **`APPROVE_WITH_MINOR`**; `L1_STATIC=PASS (11/0/1)`, `L2_MOCK_LUA=PASS (99/0/1)`.
 - **Следующая очередь R8 (точка продолжения):**
   1. Оставшиеся находки `Ogre Duo` (`d767b4b4...`): реальное ускорение scripted `smash` при ярости (`+60 AS`), проверка stun/freeze на windup и `ice_projectile` в `dev.lua`/TestTools + `L3` проверка VFX.
   2. Вертикальный срез **Моржогров** (`04_ENCOUNTERS/07_walrus.md`, замена `meepo` в активной девятке с сохранением модулей Meepo как отложенных).

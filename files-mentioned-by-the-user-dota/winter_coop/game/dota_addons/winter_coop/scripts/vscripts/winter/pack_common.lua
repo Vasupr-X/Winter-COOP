@@ -25,7 +25,7 @@ function X.precache(ctx)
 end
 function X.valid(u) return u and not u:IsNull() end
 function X.live(u) return X.valid(u) and u:IsAlive() end
-function X.ordinary(u) return u and u.winterFoe and not (u.captain or u.elite or BossImmunity.isBoss(u) or u:IsRealHero() or u:IsAncient()) end
+function X.ordinary(u) return u and u.winterFoe and not (u.captain or u.elite or u.wcUntameable or BossImmunity.isBoss(u) or u:IsRealHero() or u:IsAncient()) end
 function X.all(h,p,r,both)
  return FindUnitsInRadius(h:GetTeamNumber(),p,nil,r,both and DOTA_UNIT_TARGET_TEAM_BOTH or DOTA_UNIT_TARGET_TEAM_ENEMY,
  DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_CLOSEST,false)

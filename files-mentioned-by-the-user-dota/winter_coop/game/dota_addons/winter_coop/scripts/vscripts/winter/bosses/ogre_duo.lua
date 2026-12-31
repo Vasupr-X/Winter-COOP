@@ -2097,8 +2097,8 @@ function OgreDuo.buildDefinition()
       local speedScale=100/(100+(C.brute.enrageAttackSpeed or 60))
       if ctx.bruteBoss then
        ctx.bruteBoss.globalAttackGap=(C.brute.globalAttackGap or 2.6)*speedScale
-       for _,pat in ipairs(ctx.bruteBoss.patterns or {}) do
-        if pat.id=="smash" then pat.cooldown=2.8*speedScale end
+       if ctx.bruteBoss.patterns and ctx.bruteBoss.patterns.smash then
+        ctx.bruteBoss.patterns.smash.cooldown=2.8*speedScale
        end
       end
       if ctx.brute.AddNewModifier then

@@ -12,8 +12,9 @@ local Walrus={
  cfg={
   encounter={
    id="walrus",title="Моржогры",duration=180,maxTotalEnemies=64,
-   initialWaveCount=10,reinforceBase=5,reinforceInterval=12,reinforceMinInterval=8,
-   pool={"walrus_small","walrus_small","walrus_small","walrus_large"},
+   initialSmallCount=6,reinforceBase=5,reinforceInterval=12,reinforceMinInterval=8,
+   pool={"walrus_small"},
+   useActDensity=true,
   },
   large={
    jumpDuration=4.0,       -- [У] R8 07_walrus.md §5.2: 4 seconds per jump
@@ -41,7 +42,7 @@ local Walrus={
    },
   },
  },
- runtime={timers={},states={},jumps={},seq=0},
+ runtime={timers={},states={},jumps={},largeUnits={},seq=0},
 }
 
 local C=Walrus.cfg
@@ -49,6 +50,7 @@ local SESSION="walrus"
 
 local function isWalrusAlive(u)
  if not E.isAlive(u) then return false end
+ if u.wcTamed then return false end
  if u.GetHealth and u:GetHealth()<=0 then return false end
  return true
 end
@@ -66,7 +68,7 @@ function Walrus.pickNextLanding(origin,center,sectorIdx)
   y=(origin.y or 0)+math.sin(baseAng)*L.jumpDistance,
   z=origin.z or 0,
  }
- local limit=ArenaCfg.courtLimit and ArenaCfg.courtLimit(180) or 1740
+ local limit=ArenaCfg.courtLimit and ArenaCfg.courtLimit(160) or 1760
  local cx,cy=(center and center.x or 0),(center and center.y or 0)
  if math.abs(target.x-cx)>limit or math.abs(target.y-cy)>limit then
   local toCenter=E.flatDir(origin,{x=cx,y=cy,z=0})
@@ -77,6 +79,8 @@ function Walrus.pickNextLanding(origin,center,sectorIdx)
   local clamped=ArenaCfg.clampPointToCourt(E.toVector(center or {x=0,y=0,z=0}),E.toVector(target),160)
   if clamped then target={x=clamped.x,y=clamped.y,z=clamped.z} end
  end
+ local g=E.groundPos(target)
+ if g then target={x=g.x or target.x,y=g.y or target.y,z=g.z or target.z} end
  return target
 end
 
@@ -95,7 +99,7 @@ function Walrus.cancelJump(u,reason)
 end
 
 function Walrus.startJump(u,center,sectorIdx)
- if not isWalrusAlive(u) then return false end
+ if not isWalrusAlive(u) or E.isAiPaused(u) then return false end
  Walrus.cancelJump(u,"restart")
  local L=C.large
  local startPos=E.getPos(u)
@@ -117,20 +121,25 @@ function Walrus.startJump(u,center,sectorIdx)
   teleFx=teleFx,hazardId=hzId,cancelled=false,sectorIdx=(sectorIdx or 1)+1,
  }
  Walrus.runtime.jumps[u]=j
+ u.wcBusy=true
  if u.SetForwardVector then
   local d=E.flatDir(startPos,targetPos)
   pcall(u.SetForwardVector,u,E.toVector(d))
  end
- j.cancelTimer=E.runTimer(SESSION,L.tickInterval,function()
+ j.cancelTimer=E.scheduleTimer(Walrus.runtime.timers,L.tickInterval,function()
   if j.cancelled or not isWalrusAlive(u) then
    Walrus.cancelJump(u,"unit_dead")
    return nil
+  end
+  if E.isAiPaused(u) then
+   j.startTime=j.startTime+0.1
+   return 0.1
   end
   local elapsed=E.now()-j.startTime
   local f=math.min(1,math.max(0,elapsed/L.jumpDuration))
   local nx=j.startPos.x+(j.targetPos.x-j.startPos.x)*f
   local ny=j.startPos.y+(j.targetPos.y-j.startPos.y)*f
-  local groundZ=(GetGroundHeight and GetGroundHeight(E.toVector({x=nx,y=ny,z=0}),u)) or j.startPos.z or 0
+  local groundZ=(GetGroundHeight and GetGroundHeight(E.toVector({x=nx,y=ny,z=0}),u)) or j.targetPos.z or j.startPos.z or 0
   local nz=groundZ+4*L.jumpHeight*f*(1-f)
   if u.SetAbsOrigin then pcall(u.SetAbsOrigin,u,E.toVector({x=nx,y=ny,z=nz})) end
   if f<1 then return L.tickInterval end
@@ -142,6 +151,7 @@ function Walrus.startJump(u,center,sectorIdx)
    j.hazardId=nil
   end
   Walrus.runtime.jumps[u]=nil
+  if FindClearSpaceForUnit then pcall(FindClearSpaceForUnit,u,E.toVector(j.targetPos),true) end
   E.popParticle(C.assets.particles.impact,j.targetPos,nil,L.landingRadius)
   if EmitSoundOnLocationWithCaster then
    pcall(EmitSoundOnLocationWithCaster,E.toVector(j.targetPos),C.assets.sounds.impact,u)
@@ -162,12 +172,12 @@ function Walrus.startJump(u,center,sectorIdx)
    end
   end
   -- Schedule next jump immediately after minimal pause
-  E.runTimer(SESSION,L.rejumpDelay,function()
-   if isWalrusAlive(u) then Walrus.startJump(u,center,j.sectorIdx) end
+  E.scheduleTimer(Walrus.runtime.timers,L.rejumpDelay,function()
+   if isWalrusAlive(u) and not E.isAiPaused(u) then Walrus.startJump(u,center,j.sectorIdx) end
    return nil
-  end)
+  end,nil,SESSION)
   return nil
- end)
+ end,nil,SESSION)
  return true
 end
 
@@ -177,6 +187,8 @@ function Walrus.setupUnit(u,kind)
  if kind=="walrus_large" then
   u.wcUntameable=true
   u.wcNoAutoAttack=true
+  u.wcBusy=true
+  Walrus.runtime.largeUnits[u]=true
   if u.SetIdleAcquire then pcall(u.SetIdleAcquire,u,false) end
   if u.SetAcquisitionRange then pcall(u.SetAcquisitionRange,u,0) end
  end
@@ -187,35 +199,63 @@ function Walrus.cleanup(reason)
   Walrus.cancelJump(u,reason or "cleanup")
  end
  Walrus.runtime.jumps={}
+ Walrus.runtime.largeUnits={}
  Walrus.runtime.states={}
- E.cleanupSession(SESSION,reason or "cleanup")
+ E.cancelBucket(Walrus.runtime.timers)
+ E.clearSession(SESSION,true)
 end
 
 function Walrus.buildDefinition()
  local enc=C.encounter
  return {
   id=enc.id,title=enc.title,kind="normal",
-  duration=enc.duration,pool=enc.pool,
+  duration=enc.duration,pool=enc.pool,useActDensity=enc.useActDensity,
   limits={maxTotalEnemies=enc.maxTotalEnemies,perKindCap={walrus_large=C.large.maxConcurrent}},
-  reinforcements={
-   enabled=true,baseCount=enc.reinforceBase,
-   interval=enc.reinforceInterval,minInterval=enc.reinforceMinInterval,
-   cap=enc.maxTotalEnemies,pool=enc.pool,
-  },
   onStart=function(mgr,st)
    Walrus.cleanup("start")
    local center=(mgr and mgr.arena and mgr.arena.center) or {x=0,y=0,z=0}
+   if mgr and mgr.setReinforcementPolicy then
+    mgr:setReinforcementPolicy({
+     enabled=true,useActDensity=true,baseCount=enc.reinforceBase,
+     interval=enc.reinforceInterval,minInterval=enc.reinforceMinInterval,
+     cap=(st and st.liveCap) or enc.maxTotalEnemies,pool=enc.pool,
+    })
+   end
+   if mgr and mgr.queueGroup then
+    mgr:queueGroup({
+     groupId="walrus_start",waveIndex=0,unitKind="walrus_small",pool={"walrus_small"},
+     count=enc.initialSmallCount,category="ordinary",role="walrus_small",telegraphed=true,
+    })
+   end
+   local nowT=E.now()
    for i=1,C.large.initialCount do
     local ang=(i/C.large.initialCount)*math.pi*2
-    local spawnPos=E.toVector({x=(center.x or 0)+math.cos(ang)*950,y=(center.y or 0)+math.sin(ang)*950,z=center.z or 0})
+    local spawnPos=E.groundPos({x=(center.x or 0)+math.cos(ang)*950,y=(center.y or 0)+math.sin(ang)*950,z=center.z or 0})
     local u=mgr and mgr.spawnUnit and mgr:spawnUnit("walrus_large",spawnPos,{category="ordinary",role="walrus_large"})
     if u then
      Walrus.setupUnit(u,"walrus_large")
-     -- Desynchronized phase start
-     E.runTimer(SESSION,(i-1)*0.45,function()
+     local delay=(i-1)*0.45
+     u.wcJumpReadyAt=nowT+delay
+     E.scheduleTimer(Walrus.runtime.timers,delay,function()
       if isWalrusAlive(u) then Walrus.startJump(u,center,i) end
       return nil
-     end)
+     end,nil,SESSION)
+    end
+   end
+  end,
+  onTick=function(mgr)
+   local center=(mgr and mgr.arena and mgr.arena.center) or {x=0,y=0,z=0}
+   local nowT=E.now()
+   local liveLarge=0
+   for u in pairs(Walrus.runtime.largeUnits) do
+    if isWalrusAlive(u) then
+     liveLarge=liveLarge+1
+     if not Walrus.runtime.jumps[u] and not E.isAiPaused(u) and nowT>=(u.wcJumpReadyAt or 0) then
+      Walrus.startJump(u,center,liveLarge)
+     end
+    else
+     Walrus.cancelJump(u,"unit_dead")
+     Walrus.runtime.largeUnits[u]=nil
     end
    end
   end,
@@ -233,8 +273,11 @@ end
 function Walrus.init(testTools)
  Registry.register(Walrus.buildDefinition())
  if testTools and testTools.registerUnit then
-  testTools:registerUnit({kind="walrus_small",title="Моржогр (малый)",unitName="npc_winter_walrus_small",category="encounters"})
-  testTools:registerUnit({kind="walrus_large",title="Моржогр (большой прыгун)",unitName="npc_winter_walrus_large",category="encounters"})
+  testTools:registerUnit({kind="walrus_small",title="Моржогр (малый)",unitName="npc_winter_walrus_small",category="ordinary",encounterId="walrus"})
+  testTools:registerUnit({kind="walrus_large",title="Моржогр (большой прыгун)",unitName="npc_winter_walrus_large",category="medium",encounterId="walrus",onSpawn=function(u)
+   Walrus.setupUnit(u,"walrus_large")
+   Walrus.startJump(u,{x=0,y=0,z=0},1)
+  end})
  end
  if testTools and testTools.registerProvider then
   testTools:registerProvider({
@@ -244,8 +287,11 @@ function Walrus.init(testTools)
    actions={
     {
      id="walrus.start",
-     title="Запустить стычку Моржогров",
+     label="Запустить стычку Моржогров",
      run=function(ctx)
+      if ctx and ctx.tools and ctx.tools.execute then
+       return ctx.tools:execute(ctx.playerId or 0,"encounter.start",{encounterId="walrus"})
+      end
       local em=ctx and ctx.encounters or E.getEM()
       if em and em.start then em:start("walrus",1,E.now()) end
       return true,"walrus started"

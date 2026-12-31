@@ -746,5 +746,44 @@ return function()
   assert(Run.trials[1].useActDensity==true and Run.trials[2].useActDensity==true,"Run.trials wolf & ghost must set useActDensity=true")
  end
 
+ -- 13. Walrus (R8 07_walrus.md): 2 types only, small Chen-tameable, large untameable, onStart/startJump/cleanup
+ do
+  local Walrus=require("winter.encounters.walrus")
+  local X=require("winter.pack_common")
+  assert(Walrus.isTameable("walrus_small")==true and Walrus.isTameable("walrus_large")==false,"Walrus tameability contract mismatch")
+  local smallU={winterFoe=true,IsRealHero=function() return false end,IsAncient=function() return false end}
+  local largeU={winterFoe=true,IsRealHero=function() return false end,IsAncient=function() return false end}
+  Walrus.setupUnit(smallU,"walrus_small")
+  Walrus.setupUnit(largeU,"walrus_large")
+  assert(X.ordinary(smallU)==true,"walrus_small must remain Chen-tameable via X.ordinary")
+  assert(X.ordinary(largeU)==false,"walrus_large must be rejected by X.ordinary (wcUntameable)")
+  local lp=Walrus.pickNextLanding({x=0,y=0,z=0},{x=0,y=0,z=0},1)
+  assert(lp and math.abs(lp.x)<=1920 and math.abs(lp.y)<=1920,"Walrus landing must stay inside court")
+  local queuedSmall=0
+  local spawnedLarge=0
+  local mockArena={
+   center={x=0,y=0,z=0},foes={},pending={},
+   queue=function(trial,count)
+    assert(trial and trial.pool and #trial.pool>0 and trial.pool[1]=="walrus_small","Walrus queueGroup must pass non-empty walrus_small pool")
+    queuedSmall=queuedSmall+(count or 0)
+   end,
+   spawn=function(kind)
+    spawnedLarge=spawnedLarge+1
+    return {winterFoe=true,wcKind=kind,IsRealHero=function() return false end,IsAncient=function() return false end}
+   end,
+  }
+  local wMgr=Manager.new({arena=mockArena,timeFn=function() return 10 end,traceEnabled=false})
+  local wDef=Walrus.buildDefinition()
+  wDef.onStart(wMgr,{liveCap=80})
+  assert(queuedSmall==Walrus.cfg.encounter.initialSmallCount,"Walrus onStart must queue initial walrus_small wave")
+  assert(spawnedLarge==Walrus.cfg.large.initialCount,"Walrus onStart must spawn initial walrus_large jumpers")
+  Walrus.cleanup("test_init")
+  local started=Walrus.startJump(largeU,{x=0,y=0,z=0},1)
+  assert(started==true and Walrus.runtime.jumps[largeU]~=nil,"Walrus startJump must register active jump")
+  Walrus.cancelJump(largeU,"unit_dead")
+  assert(Walrus.runtime.jumps[largeU]==nil,"Walrus cancelJump on death must clear active jump")
+  Walrus.cleanup("test_done")
+ end
+
  print("[WC] all 9 normal encounters self-test passed")
 end
