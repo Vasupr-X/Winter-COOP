@@ -633,26 +633,28 @@ function Spirit.finishStomp(st,sp,impact)
  end
  local hitNew=0
  for _,h in pairs(st.team) do
-  local hp=h:GetAbsOrigin()
-  local insideHit=false
-  if record.shape=="square" and record.tile then
-   insideHit=Spirit.isPointInTileSquare(hp,record.tile)
-  else
-   insideHit=(hp-record.pos):Length2D()<=record.radius
-  end
-  if live(h) and insideHit then
-   if not sp.stompHits[h] then
-    sp.stompHits[h]=true
-    hitNew=hitNew+1
+  if live(h) then
+   local hp=h:GetAbsOrigin()
+   local insideHit=false
+   if record.shape=="square" and record.tile then
+    insideHit=Spirit.isPointInTileSquare(hp,record.tile)
+   else
+    insideHit=(hp-record.pos):Length2D()<=record.radius
    end
-   st.damage({
-    victim=h,
-    attacker=st.boss,
+   if insideHit then
+    if not sp.stompHits[h] then
+     sp.stompHits[h]=true
+     hitNew=hitNew+1
+    end
+    st.damage({
+     victim=h,
+     attacker=st.boss,
     damage=st.cfg.echoStompDamage,
     damage_type=DAMAGE_TYPE_MAGICAL,
    })
    if live(h) then
     h:AddNewModifier(st.boss,nil,"modifier_wc_et_sleep",{duration=st.cfg.echoStompSleep})
+   end
    end
   end
  end

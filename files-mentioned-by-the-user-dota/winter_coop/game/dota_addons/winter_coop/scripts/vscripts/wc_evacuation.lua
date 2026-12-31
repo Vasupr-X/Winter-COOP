@@ -3,7 +3,7 @@
 -- Verified Valve API enums/callbacks match tools/schemas/dota_modifier_api.json.
 
 local DEFAULT_FREE_SPEED = 440
-local DEFAULT_DRAG_SPEED = 440
+local DEFAULT_DRAG_SPEED = 400
 
 local function isWalkable(pos)
  if not GridNav then return true end

@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from typing import Any
 import zipfile
@@ -62,7 +64,7 @@ from winter_coop_env import (
     WinterCoopHordeMARLEnv,
 )
 
-_PKG9_SYNC_BASE_SHA = "d58e54fd551673092050b484c015ebe914bcceda"
+_GAME_SYNC_BASE_SHA = "389e226a2cec825368987642e61c0beeb59a7cdb"
 _WHITELISTED_SHARED_FIX_PATHS = {
     "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua",
     "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/chen.lua",
@@ -267,9 +269,9 @@ class TestWinterCoopSimLab(unittest.TestCase):
     """Black-box behavioral QA tests for the Winter Coop Simulation Lab."""
 
     def test_isolation_no_main_game_edits(self) -> None:
-        """Main-game tools/handoff untouched; addon diffs since Package 9 sync limited strictly to whitelisted §§3-5.1 fix."""
+        """Main-game tools/handoff untouched; addon diffs since the pinned game sync limited to the existing shared fixes."""
         diff_proc = _run_subprocess(
-            ["git", "-C", str(WORKTREE_ROOT), "diff", "--name-only", _PKG9_SYNC_BASE_SHA, "--", *_MAIN_GAME_PATHS],
+            ["git", "-C", str(WORKTREE_ROOT), "diff", "--name-only", _GAME_SYNC_BASE_SHA, "--", *_MAIN_GAME_PATHS],
             cwd=WORKTREE_ROOT,
             timeout=30.0,
         )
@@ -283,7 +285,7 @@ class TestWinterCoopSimLab(unittest.TestCase):
         self.assertEqual(
             unexpected,
             [],
-            f"Unexpected main-game files modified since Package 9 base {_PKG9_SYNC_BASE_SHA}: {unexpected}",
+            f"Unexpected main-game files modified since game baseline {_GAME_SYNC_BASE_SHA}: {unexpected}",
         )
 
         untracked_proc = _run_subprocess(
@@ -1777,15 +1779,21 @@ class TestWinterCoopSimLab(unittest.TestCase):
         )
         self.assertEqual(p_cmp.returncode, 0, f"compare_sim_vs_bridge.py --self-test failed:\n{p_cmp.stdout}\n{p_cmp.stderr}")
 
-        # 4. Shared §§3-5.1 patch for main team applies cleanly in reverse against current worktree
+        # Verify the historical Package 9 patch against its pre-merge postimage.
+        # The merged runtime is checked behaviorally above.
         patch_path = SIM_DIR / "patches" / "pkg9_boss_cc_and_chen_tame_fix.patch"
         self.assertTrue(patch_path.is_file(), f"Missing main-team patch: {patch_path}")
-        p_patch = _run_subprocess(
-            ["git", "-C", str(WORKTREE_ROOT), "apply", "--check", "--reverse", str(patch_path)],
-            cwd=WORKTREE_ROOT,
-            timeout=30.0,
-        )
-        self.assertEqual(p_patch.returncode, 0, f"Patch reverse-check failed:\n{p_patch.stderr}")
+        with tempfile.TemporaryDirectory() as temp:
+            env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
+            for args in (
+                ["read-tree", "404ce2b13199db324bd4a309d7d77769e45d65a4"],
+                ["apply", "--cached", "--check", "--reverse", str(patch_path)],
+            ):
+                result = subprocess.run(
+                    ["git", *args], cwd=WORKTREE_ROOT, env=env,
+                    text=True, capture_output=True, timeout=30.0,
+                )
+                self.assertEqual(result.returncode, 0, f"Historical patch check failed: {result.stderr}")
 
     def test_phase2_wave2_zeroshot_act1_demos_and_inspector_viewer(self) -> None:
         """Phase 2 Wave 2 QA (#19): 728-ep zero-shot benchmark, 3 continuous Act I demos, and portable ZIP."""

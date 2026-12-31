@@ -217,7 +217,7 @@ end
 local function advanceCampaign(t,failed)
  local results={}
  for id in pairs(team) do results[id]={hearts=R.hearts(s,id)} end
- local stage,reward=Campaign.advanceStage(failed and 0 or s.lastStars,s.killRatio,results,failed)
+ local stage,reward=Campaign.advanceStage(failed and 0 or s.lastStars,s.killRatio,results,failed,{teamHeroDeaths=s.fightHeroDeaths or 0})
  if not failed and type(reward)=="table" and reward.payouts then
   for id,gold in pairs(reward.payouts) do
    if team[id] and not team[id]:IsNull() then
@@ -229,6 +229,7 @@ local function advanceCampaign(t,failed)
  s.killRatio=nil
  s.act=Campaign.state.act
  s.round=Campaign.state.stageIndex
+ s.normalCount=Campaign.state.normalIndex or 0
  if failed and reward=="campaign_failed" then
   s.phase="lost"
  else
@@ -277,15 +278,17 @@ local function tick()
    if s.tournament then
     s.tournament=nil
     if Duels.state.aborted then
-     print("[WC] duel tournament aborted (invalid/missing participant); returning to rest phase without campaign win")
-     s.phase="rest"
-     s.untilTime=t+R.config.rest
+     print("[WC] duel tournament aborted (invalid/missing participant); advancing campaign to rest phase")
+     advanceCampaign(t,false)
     else
      advanceCampaign(t,false)
     end
    end
    for _,hero in pairs(team) do
-    if not hero:IsAlive() then hero:RespawnHero(false,false) end
+    if hero and (not hero.IsNull or not hero:IsNull()) and not hero:IsAlive() then
+     hero.deathPlace=nil
+     hero:RespawnHero(false,false)
+    end
    end
    if s.phase=="rest" then refreshRestShops() end
   end
@@ -296,6 +299,7 @@ local function tick()
  if s.phase=="lobby" then s.ready=H.tick(team,participants,t) if H.open then Campaign.buildCampaign() s.campaign=true s.phase="prepare" s.untilTime=t+R.config.prepare end hud(t,0,participants) tickOldYear(t) return 0.1 end
  local alive=0
  for id,h in pairs(team) do
+  if h and (not h.IsNull or not h:IsNull()) then
   if not h:IsAlive() and not h:IsReincarnating() then
    if not s.dead[id] then
     local room=s.returning and Evac.state.safeRoom
@@ -317,6 +321,7 @@ local function tick()
    if h:IsAlive() and s.dead[id] and h.deathPlace then FindClearSpaceForUnit(h,h.deathPlace,true) h:SetHealth(h:GetMaxHealth()) h:SetMana(h:GetMaxMana()) h.deathPlace=nil end
    R.up(s,id) alive=alive+1
   end
+  end
  end
  local left=0
  if s.phase=="test_idle" then hud(t,0,alive) tickOldYear(t) return 0.1
@@ -324,24 +329,41 @@ local function tick()
   Encounters:abort("test_wipe")
   s.phase="test_idle" s.testBoss=nil s.untilTime=nil
   hud(t,0,alive) tickOldYear(t) return 0.1
- elseif R.wipe(s,alive) then
+ elseif s.phase=="fight" and R.wipe(s,alive) then
   local ids={}
   for id in pairs(team) do ids[#ids+1]=id end
-  local rescued=R.handleWipe(s,ids)
+  local isFinalStage=s.campaign and Campaign.isFinalBossStage(Campaign.currentStage())
+  local rescued=false
+  if isFinalStage then
+   -- Owner R8 ruling: emergency team wipe rescue (1/run) does NOT apply in the Mirror Copies final;
+   -- normal individual hearts still work via R.down/s.waiting, and a full wipe ends the run in defeat.
+   rescued=false
+   s.phase="lost"
+  else
+   rescued=R.handleWipe(s,ids)
+  end
   Evac.cleanup("wipe")
   pcall(Commons.clearCombatEffects)
   s.returning=false
   Encounters:abort("wipe")
   if rescued then
    for id,h in pairs(team) do
-    local cost=Economy.CFG.heartCost
-    spendGoldSafe(h,cost)
-    h.deathPlace=nil
-    h:RespawnHero(false,false)
-    FindClearSpaceForUnit(h,H.pads[id%4+1].v,true)
-    pcall(function() require("winter.roster").settle(h,id,s) end)
+    if h and (not h.IsNull or not h:IsNull()) then
+     local cost=Economy.CFG.heartCost
+     spendGoldSafe(h,cost)
+     h.deathPlace=nil
+     h:RespawnHero(false,false)
+     local pad=H.pads and H.pads[id%4+1]
+     if pad and pad.v then FindClearSpaceForUnit(h,pad.v,true) end
+     pcall(function() require("winter.roster").settle(h,id,s) end)
+    end
    end
    if s.campaign then advanceCampaign(t,true) else s.phase="test_idle" end
+  elseif s.campaign then
+   Campaign.state.active=false
+   Campaign.state.failed=true
+  end
+  if rescued then
    if s.phase=="rest" then
     refreshRestShops()
     if not Mode.isTest() then
@@ -403,7 +425,8 @@ local function tick()
      pcall(NPCs.oracleOnFightComplete)
     end
     for id,h in pairs(team) do
-     if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
+     if h and (not h.IsNull or not h:IsNull()) then
+     if not h:IsAlive() then h.deathPlace=nil h:RespawnHero(false,false) R.up(s,id) end
      reconcilePlayerInventory(id)
      local yDelta=NPCs.yaykinSettle(id,wasBoss,h)
      if yDelta and yDelta>0 then
@@ -425,6 +448,7 @@ local function tick()
      if not okShop then print("[WC] WARN generateShop player="..tostring(id).." "..tostring(shopErr)) end
      pcall(Snowflakes.applyToHero,id,h)
      require("winter.roster").settle(h,id,s)
+     end
     end
     if not Mode.isTest() and s.phase=="rest" then
      local stageNpcs=(NPCs.state and NPCs.state.activeRestNpcs and #NPCs.state.activeRestNpcs>0) and NPCs.state.activeRestNpcs or NPCs.getRestNpcsForStage(Campaign.state.normalIndex or s.round or 1,s.act or 1)
@@ -445,6 +469,7 @@ local function tick()
  elseif s.phase=="rest" and t<s.untilTime then
   local used={} local count=0
   for _,h in pairs(team) do
+   if h and (not h.IsNull or not h:IsNull()) then
    if Mode.cfg().freezeRest then
     h:AddNewModifier(h,nil,"modifier_wc_rest",{duration=.35})
    end
@@ -458,6 +483,8 @@ local function tick()
     local pid=h.GetPlayerOwnerID and h:GetPlayerOwnerID()
     local bm=pid~=nil and G and G.mods and G.mods[pid]
     if bm and bm.brewCycleCdUntil and bm.brewCycleCdUntil>t then bm.brewCycleCdUntil=bm.brewCycleCdUntil+restDt end
+    if bm and bm.brewAt and bm.brewAt>t then bm.brewAt=bm.brewAt+restDt end
+   end
    end
   end
   s.restTick=t
@@ -469,14 +496,20 @@ local function tick()
   end
   local stage=s.campaign and Campaign.currentStage()
   if stage and stage.kind=="minigame" then
-   -- Keep the intermission until the dedicated minigame is available.
-   stage=advanceCampaign(t,false)
+   -- Keep the intermission until the dedicated minigame is available, then give Act II rest/shop refresh.
+   advanceCampaign(t,false)
+   refreshRestShops()
+   return 0.1
   end
   if stage and stage.kind=="duels" then
+   pcall(NPCs.cleanupAllTrials)
+   if not Mode.isTest() then pcall(H.cleanupRestNpcs) end
    local tournament=Duels.start(team,t,A.center)
    if tournament.active then s.tournament=true else advanceCampaign(t,false) end
    return 0.1
   end
+  R.resetFightDeaths(s)
+  if s.campaign and Campaign.state then s.normalCount=Campaign.state.normalIndex or 0 end
   local enc=Encounters:start(stage and stage.encounterId or R.trials[s.round],participants,t)
   pcall(NPCs.cleanupAllTrials)
   if not Mode.isTest() then pcall(H.cleanupRestNpcs) end
@@ -677,7 +710,13 @@ function Activate()
  if not r6Ok then print("[WC] ERROR r6 systems self-test "..tostring(r6Err)) end
  local r7Ok,r7Err=pcall(function() return require("winter.check_r7_reworks")() end)
  if not r7Ok then print("[WC] ERROR r7 reworks self-test "..tostring(r7Err)) end
- require("winter.dev")(s,team,A,G,R,H)
+ local devHandle=require("winter.dev")(s,team,A,G,R,H)
+ local atOk,atErr=pcall(function()
+  return require("winter.autotest_bridge").init({
+   runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters,testTools=TestTools,dev=devHandle,
+  })
+ end)
+ if not atOk then print("[WC] ERROR autotest_bridge "..tostring(atErr)) end
  local ok,err=pcall(function() return require("winter.check_gifts")() end)
  if not ok then print("[Winter] gift test failed "..tostring(err)) end
  local pass,why=pcall(function() require("winter.check_pack")() end)
@@ -708,6 +747,23 @@ function Activate()
      end
     end
     if not ft or (ft.damage or 0)<=0 then return true end
+    -- Phoenix Supernova Egg trial: block friendly/non-attack damage and clamp enemy attacks to 1 hit-pip.
+    if vIdx and EntIndexToHScript then
+     local eggVic=EntIndexToHScript(vIdx)
+     if eggVic and (not eggVic.IsNull or not eggVic:IsNull()) and eggVic.GetUnitName and eggVic:GetUnitName()=="npc_winter_phoenix_egg" then
+      local eggAtk=ft.entindex_attacker_const and EntIndexToHScript(ft.entindex_attacker_const) or nil
+      if not eggAtk or (eggAtk.IsNull and eggAtk:IsNull()) or (eggAtk.GetTeamNumber and eggAtk:GetTeamNumber()==good) then
+       ft.damage=0
+       return false
+      end
+      if ft.entindex_inflictor_const and ft.entindex_inflictor_const>0 then
+       ft.damage=0
+       return false
+      end
+      ft.damage=1
+      return true
+     end
+    end
     -- Pass 1.5 Personal Snowflake flat/interval damage bonuses (before Io Empathy split; skip Brewmaster stagger & reflection).
     local dmgFlags=tonumber(ft.damage_flags or 0) or 0
     local reflFlag=rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 16
@@ -747,6 +803,111 @@ function Activate()
        end
       elseif infName=="pudge_meat_hook" then
        local b=sfStat(atk,"pudge_1")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="puck_illusory_orb" then
+       local b=sfStat(atk,"puck_1")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="puck_dream_coil" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[4]==1) then
+        local b=sfStat(atk,"puck_11")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="lich_frost_nova" then
+       local b=sfStat(atk,"lich_1")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="lich_chain_frost" then
+       local b=sfStat(atk,"lich_12")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="techies_sticky_bomb" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[1]==1) then
+        local b=sfStat(atk,"techies_1")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="techies_suicide" then
+       local b=sfStat(atk,"techies_8")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="techies_land_mines" then
+       local src=(inf.GetCaster and inf:GetCaster()) or atk
+       local b=sfStat(src,"techies_11")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="sven_storm_bolt" then
+       local b=sfStat(atk,"sven_1")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="primal_beast_rock_throw" then
+       local b=sfStat(atk,"primal_beast_13")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="primal_beast_pulverize" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[4]==1) then
+        local b=sfStat(atk,"primal_beast_14")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="wisp_spirits" then
+       local src=(inf.GetCaster and inf:GetCaster()) or atk
+       local b=sfStat(src,"wisp_4")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="batrider_flamebreak" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and (m.on[2]==1 or m.on[4]==1)) then
+        local b=sfStat(atk,"batrider_5")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="batrider_flaming_lasso" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[4]==1) then
+        local b=sfStat(atk,"batrider_13")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="juggernaut_blade_fury" then
+       local b=sfStat(atk,"juggernaut_1")
+       if b>0 then
+        -- UNVERIFIED_L3: confirm blade_fury_damage_tick KV key in live Dota 2.
+        local iv=(inf.GetSpecialValueFor and tonumber(inf:GetSpecialValueFor("blade_fury_damage_tick"))) or 0
+        if iv<=0 then iv=0.2 end
+        ft.damage=ft.damage+b*iv
+       end
+      elseif infName=="templar_assassin_psionic_trap" then
+       local src=(inf.GetCaster and inf:GetCaster()) or atk
+       local b=sfStat(src,"templar_assassin_11")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="templar_assassin_meld" then
+       local b=sfStat(atk,"templar_assassin_5")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="pudge_rot" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[2]==1) then
+        local b=sfStat(atk,"pudge_4")
+        if b>0 then ft.damage=ft.damage+b*0.2 end
+       end
+      elseif infName=="earth_spirit_boulder_smash" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and (m.on[1]==1 or m.on[2]==1)) then
+        local b=sfStat(atk,"earth_spirit_1")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="earth_spirit_geomagnetic_grip" then
+       local m=G.mods and atk.GetPlayerOwnerID and G.mods[atk:GetPlayerOwnerID()]
+       if not (m and m.on and m.on[3]==1) then
+        local b=sfStat(atk,"earth_spirit_9")
+        if b>0 then ft.damage=ft.damage+b end
+       end
+      elseif infName=="brewmaster_cinder_brew" then
+       local b=sfStat(atk,"brewmaster_5")
+       if b>0 then
+        -- UNVERIFIED_L3: confirm brewmaster_cinder_brew duration & tick interval in live Dota 2.
+        local dur=(inf.GetSpecialValueFor and tonumber(inf:GetSpecialValueFor("duration"))) or 0
+        if dur<=0 then dur=3.0 end
+        ft.damage=ft.damage+b*(1.0/dur)
+       end
+      elseif infName=="drow_ranger_marksmanship" then
+       -- UNVERIFIED_L3: confirm Marksmanship proc sets entindex_inflictor_const in SetDamageFilter.
+       local b=sfStat(atk,"drow_ranger_11")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="faceless_void_time_lock" and not atk._wcTimeLockLandingActive then
+       -- UNVERIFIED_L3: confirm Time Lock proc sets entindex_inflictor_const in SetDamageFilter.
+       local b=sfStat(atk,"faceless_void_9")
        if b>0 then ft.damage=ft.damage+b end
       end
      end)
@@ -869,6 +1030,55 @@ function Activate()
       end
      elseif isEnemy and (modName=="modifier_drow_ranger_frost_arrows_slow" or (abName=="drow_ranger_frost_arrows" and modName:lower():find("slow",1,true))) then
       -- Centralized in winter.second_drow.applyFrostSlowBonus (called from gifts.lua & second_drow.lua) to prevent duplicate application.
+     elseif rawDur>0 then
+      -- Additional R8 0-gift / native modifier duration & stun snowflakes (all UNVERIFIED_L3 for exact Valve modifier names).
+      local mCaster=G.mods and caster.GetPlayerOwnerID and G.mods[caster:GetPlayerOwnerID()]
+      if abName=="lich_sinister_gaze" and isEnemy then
+       local b=sfStat(caster,"lich_9")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="primal_beast_pulverize" and isEnemy and modName=="modifier_primal_beast_pulverize" and not (mCaster and mCaster.on and mCaster.on[4]==1) then
+       local b=sfStat(caster,"primal_beast_15")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="primal_beast_uproar" and parent==caster and modName=="modifier_primal_beast_uproar_roared_self" then
+       local b=sfStat(caster,"primal_beast_12")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="lycan_shapeshift" and parent==caster and modName=="modifier_lycan_shapeshift" then
+       local b=sfStat(caster,"lycan_9")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="lycan_howl" and isEnemy and not (mCaster and mCaster.on and mCaster.on[1]==1) then
+       local b=sfStat(caster,"lycan_6")
+       if b>0 then ft.duration=rawDur+b end
+      elseif (abName=="pudge_meat_shield" or abName=="pudge_flesh_heap") and parent==caster and modName=="modifier_pudge_flesh_heap_block" then
+       local b=sfStat(caster,"pudge_9")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="pudge_dismember" and isEnemy then
+       local b=sfStat(caster,"pudge_13")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="juggernaut_omni_slash" and parent==caster and modName=="modifier_juggernaut_omnislash" and not (mCaster and mCaster.on and mCaster.on[4]==1) then
+       local b=sfStat(caster,"juggernaut_12")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="puck_phase_shift" and parent==caster and not (mCaster and mCaster.on and mCaster.on[3]==1) then
+       local b=sfStat(caster,"puck_8")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="puck_dream_coil" and isEnemy and modName=="modifier_puck_coiled" and not (mCaster and mCaster.on and mCaster.on[4]==1) then
+       local b=sfStat(caster,"puck_13")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="faceless_void_chronosphere" and modName=="modifier_faceless_void_chronosphere_freeze" and not (mCaster and mCaster.on and mCaster.on[3]==1) then
+       local b=sfStat(caster,"faceless_void_12")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="sven_storm_bolt" and isEnemy and (modName=="modifier_sven_storm_bolt" or modName:lower():find("stun",1,true)) and not (mCaster and mCaster.on and mCaster.on[1]==1) then
+       local b=sfStat(caster,"sven_2")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="techies_suicide" and isEnemy and modName:lower():find("stun",1,true) and not (mCaster and mCaster.on and mCaster.on[3]==1) then
+       local b=sfStat(caster,"techies_10")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="earth_spirit_rolling_boulder" and isEnemy and modName:lower():find("stun",1,true) and not (mCaster and mCaster.on and mCaster.on[4]==1) then
+       local b=sfStat(caster,"earth_spirit_6")
+       if b>0 then ft.duration=rawDur+b end
+      elseif abName=="batrider_flaming_lasso" and isEnemy and not (mCaster and mCaster.on and mCaster.on[4]==1) then
+       local b=sfStat(caster,"batrider_14")
+       if b>0 then ft.duration=rawDur+b end
+      end
      end
     end)
     if not okSfMod then logFilterError("filter.sf_mod",errSfMod) end

@@ -31,8 +31,10 @@ function Find-Lua51([string]$Explicit) {
         $cmd = Get-Command $name -ErrorAction SilentlyContinue
         if ($cmd) { return $cmd.Source }
     }
-    $localCli = Join-Path $env:USERPROFILE "tools\luajit\bin\luajit-cli.exe"
-    if (Test-Path $localCli) { return $localCli }
+    if ($env:USERPROFILE) {
+        $localCli = Join-Path $env:USERPROFILE "tools\luajit\bin\luajit-cli.exe"
+        if (Test-Path $localCli) { return $localCli }
+    }
     return $null
 }
 
@@ -41,10 +43,11 @@ $l1Exit = 0
 $l1ModExit = 0
 $l2Exit = 0
 
+$tmpRoot = [System.IO.Path]::GetTempPath()
 $tmpPrefix = "wc_val_" + [System.Guid]::NewGuid().ToString("N")
-$tmpL1Json = Join-Path $env:TEMP ($tmpPrefix + "_l1.json")
-$tmpModJson = Join-Path $env:TEMP ($tmpPrefix + "_mod.json")
-$tmpL2Json = Join-Path $env:TEMP ($tmpPrefix + "_l2.json")
+$tmpL1Json = Join-Path $tmpRoot ($tmpPrefix + "_l1.json")
+$tmpModJson = Join-Path $tmpRoot ($tmpPrefix + "_mod.json")
+$tmpL2Json = Join-Path $tmpRoot ($tmpPrefix + "_l2.json")
 
 $allFindings = New-Object System.Collections.ArrayList
 $l1Pass = 0
@@ -88,7 +91,7 @@ try {
             })
         } else {
             $modScript = Join-Path $PSScriptRoot "validate_modifier_api.lua"
-            $schemaPath = Join-Path $PSScriptRoot "schemas\dota_modifier_api.json"
+            $schemaPath = [System.IO.Path]::Combine($PSScriptRoot, "schemas", "dota_modifier_api.json")
             & $luaBin $modScript $RepoRoot --schema $schemaPath --json $tmpModJson
             $l1ModExit = $LASTEXITCODE
 

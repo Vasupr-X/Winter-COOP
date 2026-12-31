@@ -21,6 +21,7 @@ Economy.CFG = {
  starShares = { [0] = 0.00, [1] = 0.08, [2] = 0.20, [3] = 0.40 },
  completionShare = 0.40,
  killShare = 0.20,
+ noDeathBonusPct = 0.15, -- R8 02_PROGRESSION.md §2.4 [У]: +15% team reward for 0 hero deaths (incl. evacuation)
  rerollBaseByAct = { [1] = 100, [2] = 250, [3] = 400 },
  heartCost = 800,
  maxHearts = 5,
@@ -64,8 +65,9 @@ function Economy.reset()
 end
 
 -- Exact R6 §4.2 Fight Reward Calculation: 40% completion / 20% kills / 40% non-linear stars.
+-- R8 02_PROGRESSION.md §2.4 [У]: optional +15% team no-death bonus on actually earned base reward.
 -- Zero-heart players get 0% gold.
-function Economy.computeFightReward(fightIndex, stars, killRatio, heartsLeft, hasHeritage)
+function Economy.computeFightReward(fightIndex, stars, killRatio, heartsLeft, hasHeritage, noDeathBonus)
  local budget = Economy.CFG.fightBudgets[fightIndex] or Economy.CFG.fightBudgets[#Economy.CFG.fightBudgets]
  stars = math.max(0, math.min(3, math.floor(tonumber(stars) or 0)))
  killRatio = math.max(0, math.min(1, tonumber(killRatio) or 1))
@@ -74,9 +76,13 @@ function Economy.computeFightReward(fightIndex, stars, killRatio, heartsLeft, ha
  local starGold = budget * (Economy.CFG.starShares[stars] or 0)
  local gross = math.floor(completionGold + killGold + starGold + 0.5)
  if (heartsLeft or 0) <= 0 then
-  return 0, { gross = gross, zeroHeartPenalty = true, heritageSaved = false }
+  return 0, { gross = gross, noDeathBonus = 0, zeroHeartPenalty = true, heritageSaved = false }
  end
- return gross, { gross = gross, completion = completionGold, kills = killGold, stars = starGold }
+ local bonusGold = 0
+ if noDeathBonus == true then
+  bonusGold = math.floor(gross * (Economy.CFG.noDeathBonusPct or 0.15) + 0.5)
+ end
+ return gross + bonusGold, { gross = gross, noDeathBonus = bonusGold, total = gross + bonusGold, completion = completionGold, kills = killGold, stars = starGold }
 end
 
 -- Exact R6 §4.5 Reroll Formula: B + 30*n + 10*n^2 (B = 100/250/400).

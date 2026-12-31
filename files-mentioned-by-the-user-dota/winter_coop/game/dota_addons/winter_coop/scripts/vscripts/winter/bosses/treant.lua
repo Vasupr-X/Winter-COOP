@@ -1870,6 +1870,8 @@ local function clearEnchantCastTelegraphs(ctx)
 end
 
 local function endEnchantedPhase(ctx,reason)
+ if ctx.endingEnchanted then return end
+ ctx.endingEnchanted=true
  clearEnchantCastTelegraphs(ctx)
  if ctx.enchantedTimerCancel then
   pcall(ctx.enchantedTimerCancel)
@@ -1906,6 +1908,7 @@ local function endEnchantedPhase(ctx,reason)
   -- Full cooldown starts when the enchanted phase ends (never instant replacement!)
   ctx.manager.bosses:setPatternCooldown(C.boss.id,"enchant_trees",C.enchanted.cooldown)
  end
+ ctx.endingEnchanted=false
 end
 
 local function executeEnchantTrees(ctx,bossState,hint,world)

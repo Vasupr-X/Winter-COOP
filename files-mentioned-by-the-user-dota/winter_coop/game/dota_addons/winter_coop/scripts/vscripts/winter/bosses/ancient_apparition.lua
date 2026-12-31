@@ -227,7 +227,26 @@ function AA.triggerSnowmanCrystalNova(mgr, st, pos)
   if fx then
    ParticleManager:SetParticleControl(fx, 0, pos)
    ParticleManager:SetParticleControl(fx, 1, Vector(radius, 1, 1))
-   ParticleManager:ReleaseParticleIndex(fx)
+   mgr:trackParticle(fx)
+   local released = false
+   local function releaseNovaFx()
+    if released then return end
+    released = true
+    mgr:releaseParticle(fx)
+   end
+   if Driver and Driver.think and mgr.trackTimer then
+    local active = true
+    mgr:trackTimer(function()
+     active = false
+     releaseNovaFx()
+    end)
+    Driver.think(mgr, st, DoUniqueString("wc_aa_nova_fx"), function()
+     if active then releaseNovaFx() end
+     return nil
+    end, 0.75)
+   else
+    releaseNovaFx()
+   end
   end
   popImpactFx(AA.ASSETS.snowballImpactFx, pos)
  end
@@ -333,6 +352,7 @@ function AA.spawnSnowmanVortex(mgr, st, pos)
  local sm = CreateUnitByName(AA.CFG.snowmanUnitName, pos, true, st.boss, st.boss, DOTA_TEAM_BADGUYS)
  if not sm or sm:IsNull() then return false end
  sm.winterFoe = true
+ sm.wcUntameable = true
  sm.wc = "aa_snowman"
  if sm.SetBaseMaxHealth then sm:SetBaseMaxHealth(AA.CFG.snowmanSegments) end
  sm:SetMaxHealth(AA.CFG.snowmanSegments)
@@ -450,6 +470,7 @@ function AA.spawnSnowmanVortex(mgr, st, pos)
   if ParticleManager then
    local vfx = ParticleManager:CreateParticle(AA.ASSETS.vortexFx, PATTACH_WORLDORIGIN, nil)
    ParticleManager:SetParticleControl(vfx, 0, pos)
+   ParticleManager:SetParticleControl(vfx, 1, Vector(AA.CFG.vortexRadius, 1, 1))
    -- Note (L3): patch-7052 ancient_ice_vortex.vpcf uses CPs [1,2,3,4] (no CP5); verify CP1-4 layout in Particle Editor.
    mgr:trackParticle(vfx)
    rec.fx = vfx

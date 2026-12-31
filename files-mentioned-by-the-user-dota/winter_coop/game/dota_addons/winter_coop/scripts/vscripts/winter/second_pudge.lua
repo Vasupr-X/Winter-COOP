@@ -104,7 +104,8 @@ local function syncInnateStr(m)
  if not X.live(h) or not h.GetStrength or not h.GetBaseStrength then return end
  local mod=h.FindModifierByName and h:FindModifierByName("modifier_wc_pudge_innate")
  local applied=(mod and mod.GetStackCount and mod:GetStackCount()) or 0
- local target=P.computeInnateBonusStr(h:GetBaseStrength(),h:GetStrength(),applied)
+ local broken=h.PassivesDisabled and h:PassivesDisabled()
+ local target=broken and 0 or P.computeInnateBonusStr(h:GetBaseStrength(),h:GetStrength(),applied)
  if target>0 then
   if not mod and h.AddNewModifier then
    mod=h:AddNewModifier(h,nil,"modifier_wc_pudge_innate",{})

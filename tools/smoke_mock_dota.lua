@@ -2882,6 +2882,7 @@ local suites = {
     { mod = "winter.check_pkg61_boss_cc_immunity" },
     { mod = "winter.check_pkg9_bosses_b" },
     { mod = "winter.check_pkg9_heroes_hooks" },
+    { mod = "winter.check_autotest_bridge" },
     { mod = "winter.check_test_tools" },
     { mod = "winter.check_gifts", pre = function() require("winter.gifts") end },
     { mod = "winter.check_pack" },

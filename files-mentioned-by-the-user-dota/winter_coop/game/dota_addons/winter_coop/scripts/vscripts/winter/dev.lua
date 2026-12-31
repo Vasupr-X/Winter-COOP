@@ -37,16 +37,24 @@ return function(s,team,A,G,R,H)
  local activeHeroes,deferredHeroes=Mode.roster()
  local function isDeferred(short) return Mode.deferred[short]==true end
 
- ListenToGameEvent("player_chat",function(e)
-  local id=e.playerid
+ local function exec(id,rawText,opts)
+  if type(rawText)~="string" then return false,"invalid_text" end
+  local fromConsole=opts and opts.fromConsole==true
   local h=team[id]
-  if not h or h:IsNull() then return end
-  local testAllowed=Mode.cfg().testCommands and (IsInToolsMode() or id==0 or PlayerResource:GetPlayerCountForTeam(DOTA_TEAM_GOODGUYS)==1)
-  local cmd,arg,arg2=e.text:match("^%-wc%s+(%w+)%s*([%w_]*)%s*([%w_]*)")
-  if not cmd then return end
+  if not fromConsole and (not h or h:IsNull()) then return false,"no_hero" end
+  if h and h:IsNull() then h=nil end
+  local consoleTestAllowed=fromConsole and id==0 and (Mode.cfg().testCommands or (IsInToolsMode and IsInToolsMode()))
+  local testAllowed=consoleTestAllowed or (Mode.cfg().testCommands and (IsInToolsMode() or id==0 or PlayerResource:GetPlayerCountForTeam(DOTA_TEAM_GOODGUYS)==1))
+  local cmd,arg,arg2=rawText:match("^%-wc%s+(%w+)%s*([%w_]*)%s*([%w_]*)")
+  if not cmd then return false,"no_cmd" end
   local n=tonumber(arg)
   local n2=tonumber(arg2)
-  local function say(text) Say(h,"[WC] "..text,true) end
+  local lastMsg=nil
+  local function say(text)
+   lastMsg=text
+   if h and not h:IsNull() then Say(h,"[WC] "..text,true) end
+   if fromConsole then print("[WC] "..text) end
+  end
 
   -- Read-only / gameplay / diagnostic commands available in both modes
   if cmd=="mode" then
@@ -61,6 +69,7 @@ return function(s,team,A,G,R,H)
    return
   end
   if cmd=="numbers" then
+   if not h then say("No hero entity for player "..tostring(id)) return false,"no_hero" end
    local actual=string.format("STR %.2f / AGI %.2f / INT %.2f / HP %d / MP %d",h:GetStrength(),h:GetAgility(),h:GetIntellect(false),h:GetMaxHealth(),h:GetMaxMana())
    say(actual) T.note("SYMMETRY_ACTUAL",actual)
    if not h.wcNumbers then say("Симметрия отключена") return end
@@ -72,7 +81,8 @@ return function(s,team,A,G,R,H)
    return
   end
   if cmd=="mark" or cmd=="state" then
-   local noteText=e.text:sub(10):gsub("[%c]"," "):sub(1,160)
+   if not h then say("No hero entity for player "..tostring(id)) return false,"no_hero" end
+   local noteText=rawText:sub(10):gsub("[%c]"," "):sub(1,160)
    T.note(cmd=="mark" and "MARK" or "CHECK",id,Mode.current,s.phase,s.round,noteText)
    local seq=T.seq
    T.snapshot(h)
@@ -111,13 +121,14 @@ return function(s,team,A,G,R,H)
    if arg=="on" or arg=="off" then T.on=arg=="on" end
    T.note("LOG",T.on,id,Mode.current,s.phase,s.round)
    say(T.on and "log ON" or "log OFF")
-   if T.on then
+   if T.on and h then
     T.snapshot(h)
     if G.mods[id] then T.gifts(h,G.mods[id]) end
    end
    return
   end
   if cmd=="stop" then
+   if not h then return end
    if h.wcJump and require("winter.pack_config").techies.stop then h.wcJump.stop=true end
    if h.wcPassenger and require("winter.pack_config").primal_beast.release then h.wcPassenger=nil end
    return
@@ -126,7 +137,12 @@ return function(s,team,A,G,R,H)
   -- Everything below is strictly TEST MODE ONLY
   if not testAllowed then
    say("Тестовые команды отключены в игровом режиме")
-   return
+   return false,"denied"
+  end
+
+  if not h and cmd~="allies" and cmd~="clear" and cmd~="ai" and cmd~="timescale" and cmd~="bossdiag" and cmd~="ogre" and cmd~="boss" and cmd~="encounter" and cmd~="npc" and cmd~="dev" and cmd~="round" and cmd~="repeat" and cmd~="hearts" and cmd~="reset" and cmd~="only" and cmd~="gifts" and cmd~="gift" then
+   say("No hero entity for player "..tostring(id))
+   return false,"no_hero"
   end
 
   if cmd=="ichor" and h:GetUnitName()=="npc_dota_hero_bane" then
@@ -180,7 +196,7 @@ return function(s,team,A,G,R,H)
    return
   end
 
-  T.event("COMMAND",h,nil,cmd,arg,arg2)
+  if h then T.event("COMMAND",h,nil,cmd,arg,arg2) end
 
   if cmd=="next" then
    local cur=h:GetUnitName():sub(15)
@@ -199,7 +215,7 @@ return function(s,team,A,G,R,H)
    if not m then say("Нет модуля подарков") return end
    if cmd=="gifts" and arg=="" then
     say("gifts="..table.concat(m.on).." limit="..m.limit.." max="..Mode.maxGifts())
-    T.gifts(h,m)
+    if h then T.gifts(h,m) end
     return
    end
    if (cmd=="only" and (not n or not m.on[n] or n>m.limit)) or (cmd=="gifts" and arg~="on" and arg~="off") then return end
@@ -415,7 +431,7 @@ return function(s,team,A,G,R,H)
    say(msg)
   elseif cmd=="dev" then
    local TT=GameRules and GameRules.WinterTestTools
-   local actionId,param1=e.text:match("^%-wc%s+dev%s+([%w_%.]+)%s*([%w_%-%.]*)")
+   local actionId,param1=rawText:match("^%-wc%s+dev%s+([%w_%.]+)%s*([%w_%-%.]*)")
    if not TT or not actionId then say("Usage: -wc dev <actionId> [arg]") return end
    local p={}
    if param1 and param1~="" then
@@ -434,5 +450,23 @@ return function(s,team,A,G,R,H)
     for _,b in ipairs(H.blocks) do UTIL_Remove(b) end H.open=true
    end
   end
+  return true,lastMsg or cmd
+ end
+
+ if GameRules then
+  GameRules.WinterDevExec=function(playerId,rawText,opts)
+   return exec(playerId,rawText,opts)
+  end
+ end
+
+ ListenToGameEvent("player_chat",function(e)
+  if not e then return end
+  exec(e.playerid,e.text,nil)
  end,nil)
+
+ return setmetatable({exec=exec},{
+  __call=function(_,playerId,rawText,opts)
+   return exec(playerId,rawText,opts)
+  end,
+ })
 end

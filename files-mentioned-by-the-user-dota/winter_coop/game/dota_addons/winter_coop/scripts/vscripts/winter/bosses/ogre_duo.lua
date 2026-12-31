@@ -113,7 +113,10 @@ local function runTimer(ctx,delay,fn,finish)
  local function runFinish(aborted)
   if done then return end
   done=true
-  if finish then pcall(finish,aborted) end
+  if finish then
+   local okF,errF=pcall(finish,aborted)
+   if not okF then print("[WC][Duo] ERROR timer finish: "..tostring(errF)) end
+  end
  end
  local cancel=function()
   cancelled=true
@@ -406,6 +409,8 @@ local function triggerFrostbitePulse(ctx,center,sourceTag)
  return hitCount
 end
 
+local damageHeroesInCircle
+
 local function spawnArcingRocks(ctx,brute,landPos,rockSpecs)
  local B=C.brute
  if not rockSpecs or #rockSpecs==0 then return 0 end
@@ -491,7 +496,12 @@ local function tryCheckColdEmbrace(ctx,bossId,unit)
  local M=C.mage
  local triggerPct=M.coldEmbraceHpPct or 5.0
  local resetPct=M.coldEmbraceResetHpPct or 10.0
- local hpPct=unit.GetHealthPercent and unit:GetHealthPercent() or (unit.GetMaxHealth and unit:GetMaxHealth()>0 and (unit:GetHealth()/unit:GetMaxHealth()*100) or 100)
+ local hpPct=100
+ if unit.GetHealth and unit.GetMaxHealth and unit:GetMaxHealth()>0 then
+  hpPct=(unit:GetHealth()/unit:GetMaxHealth())*100
+ elseif unit.GetHealthPercent then
+  hpPct=unit:GetHealthPercent()
+ end
  local active=unit.HasModifier and unit:HasModifier("modifier_wc_ogre_cold_embrace")
  if hpPct>=resetPct and not active then
   ctx.coldEmbraceArmed[bossId]=true
@@ -509,13 +519,6 @@ local function tryCheckColdEmbrace(ctx,bossId,unit)
     total_heal_pct=M.coldEmbraceTotalHealPct or 25.0,
     tick_interval=M.coldEmbraceTickInterval or 0.25,
    })
-  end
-  if mod and (not mod.IsNull or not mod:IsNull()) then
-   mod._wcOnDestroy=function()
-    if ctx and not ctx.cleaned and not ctx.shieldDisabled and ctx.coldEmbraceArmed then
-     ctx.coldEmbraceArmed[bossId]=true
-    end
-   end
   end
   if unit.EmitSound then unit:EmitSound(C.assets.shieldSound) end
   log("cold_embrace",bossId,string.format("%.2f%%",hpPct),dur)
@@ -551,7 +554,7 @@ local function removeSharedShield(ctx)
  ctx.shieldHolder=nil
 end
 
-local function damageHeroesInCircle(attacker,center,radius,damage,stunDur,slowDur)
+damageHeroesInCircle=function(attacker,center,radius,damage,stunDur,slowDur)
  if not FindUnitsInRadius then return 0 end
  local hitCount=0
  local targets=FindUnitsInRadius(attacker:GetTeamNumber(),center,nil,radius,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_ANY_ORDER,false)
@@ -650,10 +653,12 @@ local function smash(ctx,boss,hint,world)
  local origin=b:GetAbsOrigin()
  local target=pickHeroTarget(origin,aliveHeroesFromWorld(world,ctx.manager.team),hint,0,C.brute.smashReach)
  local B=C.brute
+ local speedScale=ctx.bruteEnraged and (100/(100+(B.enrageAttackSpeed or 60))) or 1.0
+ local windup=B.smashWindup*speedScale
  local dir=target and flatDir(origin,target:GetAbsOrigin()) or b:GetForwardVector()
  local p=GetGroundPosition(origin+dir*math.min(B.smashReach,target and dist2D(origin,target:GetAbsOrigin()) or B.smashReach),b)
- local atk=prepare(ctx,boss,p,B.smashWindup,ACT_DOTA_ATTACK)
- local ring=mark(ctx,p,B.basicAoeRadius,B.smashWindup)
+ local atk=prepare(ctx,boss,p,windup,ACT_DOTA_ATTACK)
+ local ring=mark(ctx,p,B.basicAoeRadius,windup)
  local cancelled=false
  local function cancelSmash()
   cancelled=true
@@ -665,7 +670,7 @@ local function smash(ctx,boss,hint,world)
   if boss.meta.cancelSmash==cancelSmash then boss.meta.cancelSmash=nil end
  end
  boss.meta.cancelSmash=cancelSmash
- runTimer(ctx,B.smashWindup,function()
+ runTimer(ctx,windup,function()
   if cancelled or not execute(boss,atk) then return end
   if isAlive(target) then
    local d=dist2D(p,target:GetAbsOrigin())
@@ -2078,7 +2083,9 @@ function OgreDuo.buildDefinition()
     local mageBoss=ctx.mageBoss or (manager.bosses and manager.bosses:getBoss("ogre_frostmage"))
     if mageBoss and mageBoss.meta and mageBoss.meta.cancelShield then mageBoss.meta.cancelShield() end
     if ev.data.bossId=="ogre_brute" then
-     if ctx.healBeam then manager:interruptBossAttack("ogre_frostmage","target_dead") end
+     if ctx.healBeam or (mageBoss and mageBoss.activeAttack and mageBoss.activeAttack.id=="frost_shield") then
+      manager:interruptBossAttack("ogre_frostmage","target_dead")
+     end
      if isAlive(ctx.mage) then
       ctx.mageSolo=true
       startSoloMagePulseLoop(ctx)
@@ -2087,6 +2094,13 @@ function OgreDuo.buildDefinition()
      if ctx.healBeam then stopHealBeam(ctx,"boss_died") end
      if isAlive(ctx.brute) and not ctx.bruteEnraged then
       ctx.bruteEnraged=true
+      local speedScale=100/(100+(C.brute.enrageAttackSpeed or 60))
+      if ctx.bruteBoss then
+       ctx.bruteBoss.globalAttackGap=(C.brute.globalAttackGap or 2.6)*speedScale
+       if ctx.bruteBoss.patterns and ctx.bruteBoss.patterns.smash then
+        ctx.bruteBoss.patterns.smash.cooldown=2.8*speedScale
+       end
+      end
       if ctx.brute.AddNewModifier then
        ctx.brute:AddNewModifier(ctx.brute,nil,"modifier_wc_ogre_enrage",{})
       end

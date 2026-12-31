@@ -689,6 +689,11 @@ function B.filterDamage(m,e)
  if not m or not e then return pass end
  m.brewFilterWired=true
  if m.staggerTick or raw<=0 then return pass end
+ local dflags=tonumber(e.damage_flags or e.damage_flags_const) or 0
+ local hpLossFlag=rawget(_G,"DOTA_DAMAGE_FLAG_HPLOSS") or 0
+ local nonLethalFlag=rawget(_G,"DOTA_DAMAGE_FLAG_NON_LETHAL") or 0
+ local isHpLoss=(hpLossFlag~=0 and bit and bit.band(dflags,hpLossFlag)~=0) or false
+ local isNonLethal=(nonLethalFlag~=0 and bit and bit.band(dflags,nonLethalFlag)~=0) or false
  local h=m.h
  local victim=e.victim or (e.entindex_victim_const and e.entindex_victim_const>0 and EntIndexToHScript(e.entindex_victim_const))
  local attacker=e.attacker or (e.entindex_attacker_const and e.entindex_attacker_const>0 and EntIndexToHScript(e.entindex_attacker_const))
@@ -697,6 +702,7 @@ function B.filterDamage(m,e)
   e.damage=0
   return {allow=false,originalDamage=raw,immediateDamage=0,deferredDamage=0,triggeredShells=false,applied=true,reason="in_spirit_shells"}
  end
+ if isHpLoss and attacker==victim then return pass end
  local passivesOff=h.PassivesDisabled and h:PassivesDisabled() or false
  local immediate,delayed,dur=raw,0,B.CFG.staggerDuration
  if not passivesOff then
@@ -704,7 +710,7 @@ function B.filterDamage(m,e)
   immediate,delayed,dur=B.computeDelayedDamage(raw,hasShard)
  end
  local curHp=h:GetHealth() or 0
- if immediate>=curHp then
+ if not isNonLethal and immediate>=curHp then
   local canShell,split=B.canTriggerShells(m)
   if canShell then
    if B.enterSpiritShells(m,split) then
@@ -806,7 +812,8 @@ function B.tick(m,e,h,on)
  if not X.live(h) or m.shellState then clearDrift(m) return end
  if X.now()<(m.sleepCheck or -1) then return end
  m.sleepCheck=X.now()+C.check
- R.buff(h,h,"drunk",C.check+.5):SetStackCount(RandomInt(0,C.variance*2))
+ local dMod=R.buff(h,h,"drunk",C.check+.5)
+ if dMod then dMod:SetStackCount(RandomInt(0,C.variance*2)) end
  -- R7 §17.3.16: Replace cancelled random sleep with gentle lateral Drunken Stagger (20-45 deg, 0.4-0.8s [П], NO MoveToPosition order hijack!)
  if h:IsMoving() and canStaggerDrift(h) and RollPercentage(B.CFG.driftChancePct) then
   local fwd=h:GetForwardVector() fwd.z=0
@@ -851,6 +858,7 @@ local tipsy=R.mod("tipsy",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
 function tipsy:GetModifierMoveSpeedBonus_Percentage() return C.variance*math.sin(self:GetElapsedTime()*4) end
 function B.start(m,e,h,on)
  if on[3]~=1 or m.double then return end
+ m.mistake=nil
  m.roll=RandomInt(1,7)
  if not RollPercentage(10) then return end
  local pool={}
@@ -886,7 +894,9 @@ function B.land(m,e,h,on)
   u:AddNewModifier(h,a,"modifier_knockback",{duration=.3,knockback_duration=.3,knockback_distance=240,knockback_height=60,center_x=p.x,center_y=p.y,center_z=p.z})
  elseif m.roll==7 and X.live(u) then
   m.double=true
-  if u.winterFoe then h:PerformAttack(u,true,true,true,false,false,false,true) else X.hurt(h,a,u,n,true) end
+  pcall(function()
+   if u.winterFoe then h:PerformAttack(u,true,true,true,false,false,false,true) else X.hurt(h,a,u,n,true) end
+  end)
   m.double=nil
  end
 end
@@ -1510,7 +1520,7 @@ local function stepPortals(m,h,on)
  end
  if pair.active then
   R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(ally)
-   if X.live(ally) and not (ally==h and m.rotating) then
+   if X.live(ally) and not (ally==h and m.rotating) and not (ally.IsOutOfGame and ally:IsOutOfGame()) and not (ally.IsInvulnerable and ally:IsInvulnerable()) and not ally.wcRiding then
     local ap=ally:GetAbsOrigin()
     local latched=ally:HasModifier("modifier_wc_greevil_drag")
      or (ally.IsCurrentlyHorizontalMotionControlled and ally:IsCurrentlyHorizontalMotionControlled())
@@ -1748,7 +1758,7 @@ function I.tick(m,e,h,on)
  local hp=h:GetAbsOrigin()
  for u,id in pairs(m.links) do
   local effDist,mode,pPair=IoR7.effectiveTetherDistance({x=hp.x,y=hp.y,z=hp.z},X.live(u) and u:GetAbsOrigin() or hp)
-  if not X.live(u) or u.wcGone or on[1]==0 or effDist>range then
+  if not X.live(u) or u.wcGone or on[1]==0 or u:GetTeamNumber()~=h:GetTeamNumber() or effDist>range then
    unlink(m,u)
   else
    local up=u:GetAbsOrigin()
@@ -1790,8 +1800,8 @@ function I.tick(m,e,h,on)
      for _,enemy in ipairs(FindUnitsInLine(h:GetTeamNumber(),seg[1],seg[2],nil,60,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,0)) do
       if enemy.winterFoe and not seen[enemy] then
        seen[enemy]=true
-       local dealt=ApplyDamage({victim=enemy,attacker=h,ability=tether,damage=segDmg,damage_type=DAMAGE_TYPE_MAGICAL})
-       h:Heal(dealt*healPct,tether)
+       local dealt=tonumber(ApplyDamage({victim=enemy,attacker=h,ability=tether,damage=segDmg,damage_type=DAMAGE_TYPE_MAGICAL})) or 0
+       if dealt>0 then h:Heal(dealt*healPct,tether) end
       end
      end
     end
@@ -2450,16 +2460,18 @@ function F.tick(m,e,h,on)
    m.costAt=math.max(m.costAt or 0,X.now()+1)
   elseif X.now()>=(m.costAt or 0) then
    m.costAt=X.now()+1
-   local b=h:FindModifierByName("modifier_wc_flightfire")
-   if b then b:IncrementStackCount() end
-   ApplyDamage({
-    victim=h,
-    attacker=h,
-    ability=h:FindAbilityByName("wc_fire"),
-    damage=h:GetMaxHealth()*C.cost,
-    damage_type=DAMAGE_TYPE_PURE,
-    damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_NON_LETHAL+DOTA_DAMAGE_FLAG_HPLOSS,
-   })
+   if not (h.IsInvulnerable and h:IsInvulnerable()) and not (h.IsOutOfGame and h:IsOutOfGame()) then
+    local b=h:FindModifierByName("modifier_wc_flightfire")
+    if b then b:IncrementStackCount() end
+    ApplyDamage({
+     victim=h,
+     attacker=h,
+     ability=h:FindAbilityByName("wc_fire"),
+     damage=h:GetMaxHealth()*C.cost,
+     damage_type=DAMAGE_TYPE_PURE,
+     damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_NON_LETHAL+DOTA_DAMAGE_FLAG_HPLOSS,
+    })
+   end
   end
  end
  local now=X.now()
@@ -2542,10 +2554,11 @@ function F.tick(m,e,h,on)
  for v,b in pairs(targets) do
   local key="modifier_batrider_sticky_napalm"
   local old=v:GetModifierStackCount(key,h)
-  local newStacks=math.min(10,old+1)
   local napAb=X.valid(b.a) and b.a or (h.FindAbilityByName and h:FindAbilityByName("batrider_sticky_napalm"))
   local srcAb=X.valid(napAb) and napAb or nil
-  local mod=v:AddNewModifier(h,srcAb,key,{duration=srcAb and R.val(srcAb,"duration",6) or 6})
+  local unlimited=(h.HasShard and h:HasShard()) or (h.HasModifier and h:HasModifier("modifier_item_aghanims_shard")) or (srcAb and R.val(srcAb,"unlimited_stacks",0)>0)
+  local newStacks=unlimited and (old+1) or math.min(10,old+1)
+  local mod=v:AddNewModifier(h,srcAb,key,{duration=srcAb and R.val(srcAb,"duration",7) or 7})
   if mod then mod:SetStackCount(newStacks) end
   if b.fire then
    local before=v:GetHealth()

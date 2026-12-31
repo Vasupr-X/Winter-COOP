@@ -358,7 +358,7 @@ local function run()
    local nextDelay = gen2Rec.fn()
    assertNear(nextDelay, 0.05, 1e-6, "Active thinker must reschedule at 0.05s (step " .. step .. ")")
    local afterY = heroA:GetAbsOrigin().y
-   assertNear(afterY, startY + 440 * 0.05 * step, 0.5, "20 Hz thinker must drag smoothly at 440 u/s on step " .. step)
+   assertNear(afterY, startY + 400 * 0.05 * step, 0.5, "20 Hz thinker must drag smoothly at 400 u/s on step " .. step)
   end
 
   -- Calling Evac.tick again at exact same timestamp (5 Hz addon_game_mode overlap) must NOT double-step
@@ -590,7 +590,7 @@ local function run()
   env.setTime(60.05)
   assertNear(thinkF.fn(), 0.05, 1e-6, "Context think must return 0.05s interval")
   local yAfterThink1 = heroF:GetAbsOrigin().y
-  assertNear(yAfterThink1, 440 * 0.05, 0.5, "Context think step 1 must advance hero 22u")
+  assertNear(yAfterThink1, 400 * 0.05, 0.5, "Context think step 1 must advance hero 20u")
 
   -- External 5 Hz call at t = 60.10 (strictly > dragTickInterval after lastTickAt!) must be skipped cleanly
   env.setTime(60.10)
@@ -601,7 +601,7 @@ local function run()
   -- Context think at t = 60.10 drives the tick itself -> drags another 22u
   assertNear(thinkF.fn(), 0.05, 1e-6, "Context think must still fire at t=60.10")
   local yAfterThink2 = heroF:GetAbsOrigin().y
-  assertNear(yAfterThink2, 440 * 0.10, 0.5, "Context think step 2 must advance hero to 44u")
+  assertNear(yAfterThink2, 400 * 0.10, 0.5, "Context think step 2 must advance hero to 40u")
 
   -- If context think stalls for >= 0.25s, external Evac.tick resumes driving cleanly
   env.setTime(60.40)

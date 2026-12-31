@@ -367,6 +367,7 @@ local function launchPinball(h, a, v, blastPos, radius, otherMines)
  end
 
  local nextHops = curHops + 1
+ local prevResetAt = v.wcMineHopResetAt
  local token = (v.wcMinePinballToken or 0) + 1
  v.wcMinePinballToken = token
  v.wcMinePinballActive = true
@@ -389,9 +390,6 @@ local function launchPinball(h, a, v, blastPos, radius, otherMines)
   if v.wcMinePinballToken ~= token then return end
   v.wcMinePinballActive = false
   v.wcMineFlightMod = nil
-  v.wcMineChainHops = 0
-  v.wcMineHops = 0
-  v.wcMineHopResetAt = 0
  end)
 
  if not ok then
@@ -400,6 +398,7 @@ local function launchPinball(h, a, v, blastPos, radius, otherMines)
    v.wcMineFlightMod = nil
    v.wcMineChainHops = curHops
    v.wcMineHops = curHops
+   v.wcMineHopResetAt = prevResetAt
   end
   return false
  end
@@ -424,7 +423,7 @@ function W.mineKnockback(h, a, blastPos, radius, sourceMine)
  end
  local victims = X.all(h, bp, radius, true)
  for _, v in ipairs(victims) do
-  local isEnemy = v.winterFoe == true
+  local isEnemy = v.winterFoe == true and not (v.IsMagicImmune and v:IsMagicImmune())
   local isAllyHero = v:IsRealHero() and not v:IsIllusion() and v:GetTeamNumber() == h:GetTeamNumber()
   if X.live(v) and (isEnemy or isAllyHero) and not BossImmunity.isBoss(v) then
    launchPinball(h, a, v, bp, radius, otherMines)

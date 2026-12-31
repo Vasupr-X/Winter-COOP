@@ -358,9 +358,9 @@ local function jin(m,u,a,fromAttack)
  m:record(2,u)
 end
 function B.start(m,e)
- if B.walk(m) then m.strike={target=e.target,bonus=m.shadow or 0,at=X.now()} end
+ if B.walk(m) then m.strike={target=e.target,record=e.record,bonus=m.shadow or 0,at=X.now()} end
  if m.h and m.h.HasModifier and m.h:HasModifier("modifier_bounty_hunter_wind_walk") and m.h.IsInvisible and m.h:IsInvisible() then
-  m.nativeWalkBreak={target=e.target,at=X.now()}
+  m.nativeWalkBreak={target=e.target,record=e.record,at=X.now()}
  else
   m.nativeWalkBreak=nil
  end
@@ -396,7 +396,9 @@ function B.landed(m,e)
    X.timer(m.h,.03,function()
     if not X.live(u) and X.live(m.h) then
      local a=m.h:FindAbilityByName("bounty_hunter_wind_walk")
-     m.h:AddNewModifier(m.h,a,"modifier_bounty_hunter_wind_walk",{duration=a:GetSpecialValueFor("duration")})
+     if a and (not a.IsNull or not a:IsNull()) then
+      m.h:AddNewModifier(m.h,a,"modifier_bounty_hunter_wind_walk",{duration=a:GetSpecialValueFor("duration")})
+     end
     end
    end)
   end
@@ -404,6 +406,7 @@ function B.landed(m,e)
  local j=m.jinPending
  if not j or j.target~=e.target or (j.record and e.record and e.record~=j.record) then return end
  m.jinPending=nil
+ if not j.a or (j.a.IsNull and j.a:IsNull()) or (m.h.PassivesDisabled and m.h:PassivesDisabled()) then return end
  if j.a:IsCooldownReady() and not j.enabled then return end
  mark(m,e.target)
  jin(m,e.target,j.a,true)
@@ -510,9 +513,10 @@ function wc_toss:GetManaCost(i)
  return tossKvAt(TOSS_KV_MANA,tossLevelArg(self,i))
 end
 local function impact(a,s,u,path)
- if not X.live(u) or u:IsMagicImmune() or s.hits[u] then return end
+ if not X.live(u) or u:IsMagicImmune() or (u.IsInvulnerable and u:IsInvulnerable()) or (u.IsOutOfGame and u:IsOutOfGame()) or s.hits[u] then return end
  s.hits[u]=true
  local m,o=s.m,native(a)
+ if not o or (o.IsNull and o:IsNull()) then return end
  local h=m.h
  if not path or C.pathMarks then mark(m,u) end
  if path then m:record(1,u) end

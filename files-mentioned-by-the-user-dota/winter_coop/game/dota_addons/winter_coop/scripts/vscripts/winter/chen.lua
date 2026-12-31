@@ -226,13 +226,13 @@ function M.sync(m,e,h,on)
 end
 function M.death(m,e,h,on)
  local u=e.unit
- if u and u==m.bless then clearBless(m) end
+ if u and (u==m.bless or u==h) then clearBless(m) end
  if not m.flock then return end
  if m.flock[u] then
   m.flock[u]=nil
-  if on[1]==1 then
+  if on[1]==1 and X.valid(u) and X.valid(h) then
    local p=u:GetAbsOrigin()
-   for _,v in ipairs(X.all(h,p,C.reach)) do if v.winterFoe then pen(m,v,p) break end end
+   for _,v in ipairs(X.all(h,p,C.reach)) do if v.winterFoe and not v.wcPractice and X.live(v) then pen(m,v,p) break end end
   end
  elseif e.attacker and m.flock[e.attacker] and u and u.winterFoe and not u.wcPractice and on[2]==1 then
   local v=e.attacker m.flock[v]=m.flock[v]+1
@@ -377,7 +377,8 @@ function M.tick(m,e,h,on)
   end
   m.favorUnits=activeFavor
  end
- R.buff(h,h,"flock",.5):SetStackCount(n)
+ local fb=R.buff(h,h,"flock",.5)
+ if fb then fb:SetStackCount(n) end
 end
 function M.cleanup(m)
  clearBless(m)
@@ -388,6 +389,11 @@ function M.cleanup(m)
  for u in pairs(m.flock or {}) do X.remove(u) end
  m.flock=nil
  m.lastHp=nil
+ m.pulse=nil
+ if X.valid(m.h) then m.h:RemoveModifierByName("modifier_wc_flock") end
 end
-function M.status(m) return "Паства  "..count(m).."  •  Дальность +"..m.h:GetModifierStackCount("modifier_wc_flock",m.h) end
+function M.status(m)
+ local stacks=(m and X.valid(m.h)) and m.h:GetModifierStackCount("modifier_wc_flock",m.h) or 0
+ return "Паства  "..count(m).."  •  Дальность +"..stacks
+end
 end

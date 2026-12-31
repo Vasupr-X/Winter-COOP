@@ -32,9 +32,45 @@ local function run()
  assert(AA.miniBlastCountForHp(95) == 1 and AA.miniBlastCountForHp(50) == 3 and AA.miniBlastCountForHp(10) == 5, "AA Mini Ice Blasts must scale 1..5")
  assert(Razor.computeChainDamage(400, 1) == 400 and Razor.computeChainDamage(400, 4) == 100, "Razor Chained Basic Attack must redistribute D / N")
 
- -- 2. Evacuation & Greevils invariants (Package 5 §21: constant 440 u/s drag for 1..4 Greevils)
- assert(Evac.computeDragSpeed(0) == 0 and Evac.computeDragSpeed(1) == 440 and Evac.computeDragSpeed(2) == 440 and Evac.computeDragSpeed(4) == 440,
-  "Package 5 §21: Greevil drag must be constant 440 u/s regardless of count (1..4)")
+ -- 2. Evacuation & Greevils invariants (R8 author ruling: full drag speed = 400 u/s)
+ assert(Evac.computeDragSpeed(0) == 0 and Evac.computeDragSpeed(1) == 400 and Evac.computeDragSpeed(2) == 400 and Evac.computeDragSpeed(4) == 400,
+  "R8 author ruling: Greevil drag must be 400 u/s regardless of count (1..4)")
+ -- R8 author ruling: Mirror Copies 120% HP & 115% attack + 5 pp per remaining team heart
+ do
+  local Mirror = require("winter.ai.mirror_copies")
+  local hp0, atk0 = Mirror.computeCopyMultipliers(0)
+  local hp4, atk4 = Mirror.computeCopyMultipliers(4)
+  local hp12, atk12 = Mirror.computeCopyMultipliers(12)
+  assert(hp0 == 120 and atk0 == 115, "Mirror 0 hearts must be 120/115")
+  assert(hp4 == 140 and atk4 == 135, "Mirror 4 hearts must be 140/135")
+  assert(hp12 == 180 and atk12 == 175, "Mirror 12 hearts must be 180/175")
+ end
+ -- R8 author ruling: Chen may tame troll_healer, but NOT clockwerk/bear_large/troll_net/golem_granite/wildwing_ripper/walrus_large
+ do
+  local X = require("winter.pack_common")
+  local function mk(uname, wc)
+   return {
+    winterFoe = true,
+    wc = wc,
+    IsNull = function() return false end,
+    IsAlive = function() return true end,
+    IsRealHero = function() return false end,
+    IsAncient = function() return false end,
+    GetUnitName = function() return uname end,
+   }
+  end
+  assert(X.ordinary(mk("npc_winter_troll_healer", "troll_healer")) == true, "Chen must be allowed to tame troll_healer")
+  for _, spec in ipairs({
+   { "npc_winter_clockwerk", "clockwerk" },
+   { "npc_winter_bear_large", "bear_large" },
+   { "npc_winter_troll_net", "troll_net" },
+   { "npc_winter_golem_granite", "golem_granite" },
+   { "npc_winter_wildwing_ripper", "wildwing_ripper" },
+   { "npc_winter_walrus_large", "walrus_large" },
+  }) do
+   assert(X.ordinary(mk(spec[1], spec[2])) == false, "Chen must NOT tame " .. spec[2])
+  end
+ end
  local gai = GreevilAI.new()
  for i = 1, 4 do
   local slot = gai:allocateLatchSlot("h0", "g" .. i)
@@ -84,6 +120,64 @@ local function run()
  for _, b in ipairs(Economy.CFG.fightBudgets) do sumBudgets = sumBudgets + b end
  assert(sumBudgets == 45000, "600g start + 11 fight budgets must total exactly 45,000g (got " .. sumBudgets .. ")")
  assert(Economy.computeFightReward(1, 3, 1.0, 3, false) == 1400)
+ do
+  local gNoDeath, bdNoDeath = Economy.computeFightReward(1, 3, 1.0, 3, false, true)
+  assert(gNoDeath == 1610 and bdNoDeath.gross == 1400 and bdNoDeath.noDeathBonus == 210, "R8 §2.4: +15% no-death bonus on Fight 1 must be 1400+210=1610")
+  local gPartialNoDeath, bdPartial = Economy.computeFightReward(1, 1, 0.5, 3, false, true)
+  local expPartialGross = math.floor(1400 * (0.40 + 0.10 + 0.08) + 0.5)
+  local expPartialBonus = math.floor(expPartialGross * 0.15 + 0.5)
+  assert(bdPartial.gross == expPartialGross and bdPartial.noDeathBonus == expPartialBonus and gPartialNoDeath == expPartialGross + expPartialBonus, "R8 §2.4: +15% must apply to earned partial gross, not full budget")
+  local gZeroNoDeath = Economy.computeFightReward(1, 3, 1.0, 0, false, true)
+  assert(gZeroNoDeath == 0, "0 hearts must still give 0 gold even with noDeathBonus flag")
+  local DensityCfg = require("winter.encounters.density_cfg")
+  local s1, d1 = DensityCfg.getNormalEnemyScale(1)
+  local s2, d2 = DensityCfg.getNormalEnemyScale(2)
+  local s3 = DensityCfg.getNormalEnemyScale(3)
+  local s4 = DensityCfg.getNormalEnemyScale(4)
+  local s5 = DensityCfg.getNormalEnemyScale(5)
+  local s7 = DensityCfg.getNormalEnemyScale(7)
+  local s9 = DensityCfg.getNormalEnemyScale(9)
+  local s12 = DensityCfg.getNormalEnemyScale(12)
+  local sNaN = DensityCfg.getNormalEnemyScale(0/0)
+  assert(math.abs(s1 - 1.0) < 1e-6 and d1.spellMult == 1.0, "Normal enemy scale slot 1 must be 1.0 and spellMult 1.0")
+  assert(math.abs(s2 - 1.10) < 1e-6 and d2.spellMult == 1.0, "Normal enemy scale slot 2 must be 1.10")
+  assert(math.abs(s3 - 1.21) < 1e-6, "Normal enemy scale slot 3 must be 1.21")
+  assert(math.abs(s4 - 1.331) < 1e-6, "Normal enemy scale slot 4 must be 1.331")
+  assert(math.abs(s5 - (1.331 * 1.15)) < 1e-6, "Normal enemy scale slot 5 must apply Act II +15% step")
+  assert(math.abs(s7 - (1.331 * (1.15 ^ 3))) < 1e-5, "Normal enemy scale slot 7 must complete Act II steps")
+  assert(math.abs(s9 - (1.331 * (1.15 ^ 3) * (1.17 ^ 2))) < 1e-5, "Normal enemy scale slot 9 must apply Act III +17% steps")
+  assert(math.abs(s12 - s9) < 1e-6, "Normal enemy scale must clamp slots > 9")
+  assert(math.abs(sNaN - 1.0) < 1e-6, "Normal enemy scale must guard NaN to slot 1")
+  local EncMgr = require("winter.encounters.manager")
+  local scaleMgr = EncMgr.new({ runState = { campaign = true, normalCount = 1, round = 2 }, traceEnabled = false })
+  local function makeScalable(isBoss)
+   local u = { boss = isBoss, hp = 1000, maxHp = 1000, dMin = 50, dMax = 60 }
+   function u:GetBaseMaxHealth() return self.maxHp end
+   function u:SetBaseMaxHealth(v) self.maxHp = v end
+   function u:SetMaxHealth(v) self.maxHp = v end
+   function u:SetHealth(v) self.hp = v end
+   function u:GetBaseDamageMin() return self.dMin end
+   function u:SetBaseDamageMin(v) self.dMin = v end
+   function u:GetBaseDamageMax() return self.dMax end
+   function u:SetBaseDamageMax(v) self.dMax = v end
+   return u
+  end
+  local normU = makeScalable(false)
+  local appliedM = scaleMgr:applyNormalEnemyScale(normU)
+  assert(math.abs(appliedM - 1.10) < 1e-6 and normU.maxHp == 1100 and normU.dMin == 55 and normU.dMax == 66, "Slot 2 normal enemy must scale by 1.10x")
+  scaleMgr:applyNormalEnemyScale(normU)
+  assert(normU.maxHp == 1100, "applyNormalEnemyScale must be idempotent")
+  local bossU = makeScalable(true)
+  assert(scaleMgr:applyNormalEnemyScale(bossU) == 1.0 and bossU.maxHp == 1000, "Bosses must never be scaled by normal encounter multiplier")
+  scaleMgr.active = { kind = "boss" }
+  local bossAddU = makeScalable(false)
+  assert(scaleMgr:applyNormalEnemyScale(bossAddU) == 1.0 and bossAddU.maxHp == 1000, "Boss-fight spawns must not be scaled by normal encounter multiplier")
+  Progression.buildCampaign()
+  local _, r0 = Progression.advanceStage(3, 1.0, { [0] = { hearts = 3 } }, false, { teamHeroDeaths = 0 })
+  assert(r0.payouts[0] == 1610 and r0.noDeathBonuses and r0.noDeathBonuses[0] == 210, "Progression.advanceStage must apply +15% no-death bonus when teamHeroDeaths==0")
+  local _, r1 = Progression.advanceStage(3, 1.0, { [0] = { hearts = 3 } }, false, { noDeathBonus = false, teamHeroDeaths = 0 })
+  assert(r1.payouts[0] == 1900 and r1.noDeathBonuses == nil, "Explicit noDeathBonus=false must override teamHeroDeaths==0")
+ end
  assert(Economy.computeFightReward(1, 0, 1.0, 3, false) == 840) -- 40% + 20% = 60% of 1400
  assert(Economy.computeFightReward(1, 3, 1.0, 0, false) == 0, "0 hearts must give 0 gold")
  assert(Economy.computeFightReward(1, 3, 1.0, 0, true) == 0, "Inheritance upgrades snowflakes, not payouts")
@@ -790,6 +884,71 @@ local function run()
  local okSpoof, errSpoof = NPCs.useMasterService(60, "delete", { itemUid = poorItem.uid, socketIdx = 1, hero = poorHero, gold = 99999 })
  assert(not okSpoof and errSpoof == "not_enough_gold" and poorHero:GetGold() == 100 and #poorItem.sockets == 1,
   "Master gold guard: live hero:GetGold() must override opts.gold")
+
+ -- (e) Lich G2 modifier_wc_rescue & modifier_wc_rescue_cocoon behavioral check
+ do
+  require("winter.modifier_wc_rescue")
+  local rescueCls = rawget(_G, "modifier_wc_rescue")
+  local cocoonCls = rawget(_G, "modifier_wc_rescue_cocoon")
+  assert(type(rescueCls) == "table" and type(cocoonCls) == "table", "Lich G2: rescue & cocoon modifiers must be defined")
+  local function makeRescueInst(parent, healPct)
+   local inst = setmetatable({
+    destroyed = false,
+    GetParent = function() return parent end,
+    GetCaster = function() return parent end,
+    GetAbility = function() return nil end,
+    Destroy = function(self) self.destroyed = true end,
+   }, { __index = rescueCls })
+   inst:OnCreated({ heal_pct = healPct or 25 })
+   return inst
+  end
+  local addedCocoon = nil
+  local heroHp = {
+   _hp = 100, _maxHp = 1000, _mana = 100, _maxMana = 500, _blue = false, _healed = 0, _gaveMana = 0,
+   IsNull = function() return false end,
+   IsAlive = function() return true end,
+   GetHealth = function(self) return self._hp end,
+   GetMaxHealth = function(self) return self._maxHp end,
+   SetHealth = function(self, v) self._hp = v end,
+   Heal = function(self, amt) self._healed = self._healed + amt; self._hp = math.min(self._maxHp, self._hp + amt) end,
+   GetMana = function(self) return self._mana end,
+   GetMaxMana = function(self) return self._maxMana end,
+   GiveMana = function(self, amt) self._gaveMana = self._gaveMana + amt; self._mana = math.min(self._maxMana, self._mana + amt) end,
+   HasModifier = function(self, name) return name == "modifier_wc_blue" and self._blue end,
+   FindModifierByName = function(self, name) return (name == "modifier_wc_blue" and self._blue) and { SyncVitalMana = function() end } or nil end,
+   AddNewModifier = function(self, c, a, name, kv) addedCocoon = { name = name, kv = kv } return addedCocoon end,
+  }
+  local r1 = makeRescueInst(heroHp, 35)
+  assert(r1:GetMinHealth() == 1, "Lich G2: GetMinHealth must return 1 while armed")
+  -- damage <= 0 must not trigger rescue even at 1 HP
+  heroHp._hp = 1
+  r1:OnTakeDamage({ unit = heroHp, damage = 0 })
+  assert(not r1._triggered and addedCocoon == nil, "Lich G2: damage <= 0 must not trigger rescue")
+  -- Lethal hit triggers rescue: applies cocoon with 35% heal_pct + sets wcSavedAt
+  r1:OnTakeDamage({ unit = heroHp, damage = 150 })
+  assert(r1._triggered and r1.destroyed and addedCocoon and addedCocoon.name == "modifier_wc_rescue_cocoon" and addedCocoon.kv.heal_pct == 35,
+   "Lich G2: lethal hit must trigger cocoon rescue with heal_pct=35")
+  assert(heroHp._hp >= 1 and heroHp.wcSavedAt ~= nil, "Lich G2: rescue must preserve >=1 HP and mark wcSavedAt")
+  -- Anti-double-save: second rescue within same tick must be skipped
+  addedCocoon = nil
+  local r2 = makeRescueInst(heroHp, 25)
+  r2:OnTakeDamage({ unit = heroHp, damage = 150 })
+  assert(not r2._triggered and addedCocoon == nil, "Lich G2: wcSavedAt must prevent double-save in same window")
+  -- Cocoon tick: normal HP heal vs Vital Mana (modifier_wc_blue)
+  local c1 = setmetatable({
+   GetParent = function() return heroHp end,
+   GetCaster = function() return heroHp end,
+   GetAbility = function() return nil end,
+   StartIntervalThink = function() end,
+  }, { __index = cocoonCls })
+  c1:OnCreated({ heal_pct = 35 })
+  c1:OnIntervalThink()
+  assert(heroHp._healed > 0 and heroHp._gaveMana == 0, "Lich G2 cocoon: must heal HP on normal hero")
+  heroHp._blue = true
+  heroHp._healed = 0
+  c1:OnIntervalThink()
+  assert(heroHp._gaveMana > 0 and heroHp._healed == 0, "Lich G2 cocoon: must restore Vital Mana when modifier_wc_blue is active")
+ end
 
  print("[WC] R6 systems pure-Lua self-tests passed")
 end

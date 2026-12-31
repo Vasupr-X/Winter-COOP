@@ -76,7 +76,7 @@ function P.drop(h,p)
   if not X.live(target) then
    target=nil
    for _,u in ipairs(X.all(h,q,C.pull,true)) do
-    if u:IsRealHero() and not u:IsIllusion() and u:GetTeamNumber()==h:GetTeamNumber() and not u.wcLab then target=u break end
+    if u:IsRealHero() and not u:IsIllusion() and u:GetTeamNumber()==h:GetTeamNumber() and not u.wcLab and not (u.IsOutOfGame and u:IsOutOfGame()) and not (u.IsInvulnerable and u:IsInvulnerable()) then target=u break end
    end
   end
   if not target then return .1 end

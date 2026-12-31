@@ -88,7 +88,7 @@ BossImmunity.TAMEABLE_CATEGORIES = {
  medium = true,
 }
 
--- Complete audit of ALL 67 unit definitions in scripts/npc/npc_units_custom.txt across all 9 encounters,
+-- Complete audit of ALL 69 unit definitions in scripts/npc/npc_units_custom.txt across all 9 encounters,
 -- 7 main bosses (8 unit defs), boss/encounter summons, projectiles, and special/hub NPCs.
 -- Borderline medium units with spells (wildwing_ripper, troll_healer, troll_net, golem_granite) match
 -- real codebase category="medium" tags and are flagged for owner confirmation in MAIN_TEAM_HANDOFF_PKG9_FIXES.md.
@@ -101,6 +101,8 @@ BossImmunity.UNIT_TAME_CATEGORY = {
  npc_winter_golem_stone = "small",
  npc_winter_wildwing_small = "small",
  npc_winter_bear_small = "small",
+ npc_winter_walrus_small = "small",
+ npc_winter_walrus_large = "special_npc",
  npc_winter_meepo = "small",
  npc_winter_gaoler = "small",
  npc_winter_pinecone = "small",
@@ -544,8 +546,21 @@ end
 
 -- Strict fail-closed eligibility check for Chen Holy Persuasion (wc_tame).
 -- Independent of boss CC immunity! Returns true ONLY for verified "small" and "medium" enemy creeps.
-function BossImmunity.isTameableByChen(unit, caster)
+-- R8 exclusions shared by the game and Lab target selection.
+local r8TameExcluded = {
+ clockwerk = true, bear_large = true, troll_net = true,
+ golem_granite = true, wildwing_ripper = true, walrus_large = true,
+}
+
+function BossImmunity.isR8TameExcluded(unit)
  if not isValid(unit) then return false end
+ local name = getUnitName(unit)
+ local kind = name and name:match("^npc_winter_(.+)$")
+ return (kind and r8TameExcluded[kind] == true) or r8TameExcluded[unit.wc] == true
+end
+
+function BossImmunity.isTameableByChen(unit, caster)
+ if not isValid(unit) or unit.wcUntameable or BossImmunity.isR8TameExcluded(unit) then return false end
  if unit.IsAlive and not unit:IsAlive() then return false end
  if unit.wcTamed then return false end
  if not unit.winterFoe then return false end

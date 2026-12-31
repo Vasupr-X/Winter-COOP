@@ -60,15 +60,20 @@ function modifier_wc_et_fall:OnCreated()
  self.ownsMotion=self:ApplyVerticalMotionController()
 end
 function modifier_wc_et_fall:UpdateVerticalMotion(h,dt)
+ if not IsServer() or not self.ownsMotion or not self.start or not h or h:IsNull() or not h:IsAlive() then return end
  self.elapsed=self.elapsed+dt
  local k=math.min(1,self.elapsed/cfg.dropTime)
  h:SetAbsOrigin(self.start-Vector(0,0,cfg.dropDepth*k*k))
 end
 function modifier_wc_et_fall:OnVerticalMotionInterrupted()
  self.ownsMotion=false
+ if IsServer() then self:Destroy() end
 end
 function modifier_wc_et_fall:OnDestroy()
- if IsServer() and self.ownsMotion then self:GetParent():RemoveVerticalMotionController(self) end
+ if IsServer() and self.ownsMotion then
+  local p=self:GetParent()
+  if p and not p:IsNull() then p:RemoveVerticalMotionController(self) end
+ end
 end
 
 -- Prevent native acquisition during windup. This does not stun or change facing.

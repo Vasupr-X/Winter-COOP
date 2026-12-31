@@ -114,11 +114,17 @@ end
 function v:OnDestroy()
  if not IsServer() then return end
  for a in pairs(self.saved or {}) do if X.valid(a) then a:SetActivated(true) end end
+ local h=self:GetParent()
+ local m=X.valid(h) and h.FindModifierByName and h:FindModifierByName("modifier_winter_gifts")
+ if m then m.vow=false end
  local a=self:GetAbility()
  if X.valid(a) and a:GetToggleState() then a:ToggleAbility() end
 end
 function S.sync(m,e,h,on)
- if on[2]==0 then h:RemoveModifierByName("modifier_wc_vow") end
+ if on[2]==0 then
+  m.vow=false
+  h:RemoveModifierByName("modifier_wc_vow")
+ end
  local a=R.swap(m,"vow",on[2]==1)
  local o=h:FindAbilityByName("silencer_glaives_of_wisdom")
  if a and o and a:GetLevel()>o:GetLevel() then o:SetLevel(a:GetLevel()) end
@@ -230,6 +236,10 @@ F.cleanup=function(m)
 end
 local airraid=R.skill("airraid","batrider_flamebreak",function(m,a,o,h)
  if m.air then return end
+ if h.HasModifier and (h:HasModifier("modifier_wc_lasso_reverse_orbit") or h:HasModifier("modifier_wc_lasso_reverse_throw")) then
+  if a and a.EndCooldown then a:EndCooldown() end
+  return
+ end
  local e=h:GetAbilityByIndex(2)
  local b=h:FindAbilityByName("wc_salvo") or h:AddAbility("wc_salvo")
  if not e or not b then return end
@@ -266,7 +276,7 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
  end
  if GridNav and (not GridNav:IsTraversable(p) or GridNav:IsBlocked(p)) then a:EndCooldown() return end
  m.air.p=p
- local radius=R.val(o,"explosion_radius",400)
+ local radius=R.val(o,"explosion_radius",400)+sfStat(h,"batrider_6")
  local fallTime=cfg.air.fallTime or 0.85
  local stagger=cfg.air.stagger or 0.22
  local skyH=math.min(cfg.air.skyHeight or 650,650)

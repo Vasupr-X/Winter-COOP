@@ -42,7 +42,16 @@ Mirror.CFG = {
  woundedAllyHpPct = 50,
  peelHpPct = 42,
  antiExploitScanStashAndGround = true, -- [TRIAL_PARAM] Dec 28 Delta §3.8: scan stash 9..14 + all owned ground drops map-wide
+ copyHpBasePct = 120, -- R8 author ruling: 120% HP + 5 pp per remaining team heart, snapshotted at creation
+ copyAttackBasePct = 115, -- R8 author ruling: 115% attack damage + 5 pp per remaining team heart, snapshotted at creation
+ copyPerTeamHeartPct = 5,
 }
+
+function Mirror.computeCopyMultipliers(teamHearts)
+ local hearts = math.max(0, math.floor(tonumber(teamHearts) or 0))
+ local bonus = hearts * (Mirror.CFG.copyPerTeamHeartPct or 5)
+ return (Mirror.CFG.copyHpBasePct or 120) + bonus, (Mirror.CFG.copyAttackBasePct or 115) + bonus
+end
 
 -- Safe copy exclusion rules for build snapshots:
 --   - UI/system helpers (`wc_exit`, `wc_client`) have no valid combat role on enemy AI.
@@ -55,6 +64,8 @@ local EXCLUDED_COPY_ABILITIES = {
  wc_client = true,
  wc_drow_slide_multishot = true,
  wc_jump = true,
+ wc_jaunt = true,
+ wc_lasso_release = true,
  generic_hidden = true,
  ability_capture = true,
  ability_lamp_use = true,
@@ -99,6 +110,10 @@ local KNOWN_SWAPPED_TO_NATIVE = {
  wc_momentum = "primal_beast_onslaught",
  wc_clap = "brewmaster_thunder_clap",
  wc_element = "brewmaster_primal_split",
+ wc_brew_earth_boulder = "brewmaster_primal_split",
+ wc_brew_fire_fury = "brewmaster_primal_split",
+ wc_brew_storm_tornado = "brewmaster_primal_split",
+ wc_brew_void_pull = "brewmaster_primal_split",
  wc_link = "wisp_tether",
  wc_rotate = "wisp_spirits",
  wc_move = "wisp_relocate",
@@ -946,10 +961,13 @@ local function collectMirrorSummons(st, mgr, now, forceScan)
  end
  if FindUnitsInRadius and DOTA_TEAM_BADGUYS then
   local center = (mgr and mgr.arena and mgr.arena.center) or (Vector and Vector(0, 0, 0)) or { x = 0, y = 0, z = 0 }
-  local scanRadius = ((ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or 1720) + 400
+  local scanRadius = FIND_UNITS_EVERYWHERE or (math.ceil(((ArenaCfg and ArenaCfg.courtHalf and ArenaCfg.courtHalf()) or 1920) * 1.6) + 400)
   local targetTypes = (DOTA_UNIT_TARGET_HERO and DOTA_UNIT_TARGET_BASIC)
    and (DOTA_UNIT_TARGET_HERO + DOTA_UNIT_TARGET_BASIC + (DOTA_UNIT_TARGET_OTHER or 0))
    or (DOTA_UNIT_TARGET_ALL or 31)
+  local targetFlags = (DOTA_UNIT_TARGET_FLAG_INVULNERABLE or 0)
+   + (DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES or 0)
+   + (DOTA_UNIT_TARGET_FLAG_OUT_OF_WORLD or 0)
   local okU, units = pcall(
    FindUnitsInRadius,
    DOTA_TEAM_BADGUYS,
@@ -958,7 +976,7 @@ local function collectMirrorSummons(st, mgr, now, forceScan)
    scanRadius,
    DOTA_UNIT_TARGET_TEAM_FRIENDLY or 1,
    targetTypes,
-   DOTA_UNIT_TARGET_FLAG_INVULNERABLE or 0,
+   targetFlags,
    FIND_ANY_ORDER or 0,
    false
   )
@@ -1416,13 +1434,14 @@ function Mirror.captureBuildSnapshot(hero, playerId)
 end
 
 -- Spawn an independent enemy-side hero copy (DOTA_TEAM_BADGUYS, zero player control rights).
-function Mirror.spawnCopyEntity(snapshot, pos)
+function Mirror.spawnCopyEntity(snapshot, pos, opts)
  if not CreateUnitByName then return nil end
  local spawnPos = makeGroundVector(pos and pos.x or 0, pos and pos.y or 0, pos and pos.z or 0, nil)
  local copy = CreateUnitByName(snapshot.unitName, spawnPos, true, nil, nil, DOTA_TEAM_BADGUYS)
  if not copy or copy:IsNull() then return nil end
  copy.winterFoe = true
  copy.boss = true
+ copy.wcUntameable = true
  copy.wc = "mirror_copy"
  copy.wcCategory = "boss"
  copy.wcDuo = true
@@ -1546,6 +1565,36 @@ function Mirror.spawnCopyEntity(snapshot, pos)
   if okM and mod and not mod._appliedInOnCreated and mod.ApplyPayload then
    pcall(mod.ApplyPayload, mod, modPayload)
   end
+ end
+ -- R8 author ruling: 120% HP & 115% base attack damage + 5 pp per remaining team heart, fixed at creation.
+ local totalHearts = (opts and opts.teamHearts) or (snapshot and snapshot.teamHearts)
+ if totalHearts == nil then
+  totalHearts = 0
+  local st = GameRules and GameRules.WinterState
+  if st and type(st.lives) == "table" then
+   for _, v in pairs(st.lives) do
+    local n = tonumber(v) or 0
+    if n > 0 then totalHearts = totalHearts + math.floor(n) end
+   end
+  end
+ end
+ local hpPct, atkPct = Mirror.computeCopyMultipliers(totalHearts)
+ copy.wcCopyHpPct = hpPct
+ copy.wcCopyAttackPct = atkPct
+ copy.wcCopyTeamHearts = math.max(0, math.floor(tonumber(totalHearts) or 0))
+ if copy.GetMaxHealth and copy.SetMaxHealth then
+  local curMax = tonumber(copy:GetMaxHealth()) or 0
+  if curMax > 0 then
+   local scaledHp = math.max(1, math.floor(curMax * (hpPct / 100) + 0.5))
+   if copy.SetBaseMaxHealth then pcall(copy.SetBaseMaxHealth, copy, scaledHp) end
+   pcall(copy.SetMaxHealth, copy, scaledHp)
+  end
+ end
+ if copy.GetBaseDamageMin and copy.SetBaseDamageMin and copy.GetBaseDamageMax and copy.SetBaseDamageMax then
+  local bMin = tonumber(copy:GetBaseDamageMin()) or 0
+  local bMax = tonumber(copy:GetBaseDamageMax()) or 0
+  if bMin > 0 then pcall(copy.SetBaseDamageMin, copy, math.max(1, math.floor(bMin * (atkPct / 100) + 0.5))) end
+  if bMax > 0 then pcall(copy.SetBaseDamageMax, copy, math.max(1, math.floor(bMax * (atkPct / 100) + 0.5))) end
  end
  if copy.SetHealth and copy.GetMaxHealth then copy:SetHealth(copy:GetMaxHealth()) end
  if copy.SetMana and copy.GetMaxMana then copy:SetMana(copy:GetMaxMana()) end
@@ -2607,6 +2656,12 @@ function Mirror.init()
     Mirror._activeMgr = nil
    end
    encState.mirrorState = nil
+  end,
+  isComplete = function(mgr, encState)
+   local st = encState and encState.mirrorState
+   if not st or st.aborted then return false end
+   if st.pendingSpawns and #st.pendingSpawns > 0 then return false end
+   return mgr and mgr.bosses and mgr.bosses:allDead() == true
   end,
  })
 end

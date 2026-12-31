@@ -390,7 +390,7 @@ function Trolls.setVoodooActive(healer,active)
   -- Guard standalone TestTools spawns: cancel FX/sound immediately on death or control without waiting for onTick.
   rec.watchCancel=E.scheduleTimer(Trolls.runtime.timers,0.1,function()
    if Trolls.runtime.healerFx[healer]~=rec then return nil end
-   if isCasterIncapacitated(healer) then
+   if healer.wcTamed or isCasterIncapacitated(healer) then
     cleanupHealerFx(healer,true)
     return nil
    end

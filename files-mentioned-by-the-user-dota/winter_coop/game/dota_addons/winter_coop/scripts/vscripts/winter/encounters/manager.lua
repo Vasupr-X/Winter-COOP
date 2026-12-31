@@ -492,6 +492,44 @@ function Manager:cancelReinforcements()
  self.active.nextReinforcementAt=nil
 end
 
+-- R8 02_PROGRESSION.md §1.2 [У]: scale normal enemy max HP and base attack damage by encounter slot
+-- (strictly independent of team gold/stars/deaths/DPS; never scales spells, CDs, resistances, or bosses).
+function Manager:applyNormalEnemyScale(u,opts)
+ if not u or u.wcNormalScaled then return 1.0 end
+ opts=opts or {}
+ if u.boss or u.wcCategory=="boss" or u.wcRole=="boss" or opts.boss or opts.category=="boss" or opts.role=="boss" or opts.skipNormalScale then
+  return 1.0
+ end
+ if self.active and self.active.kind=="boss" then return 1.0 end
+ if not self.runState or not DensityCfg.getNormalEnemyScale then return 1.0 end
+ local slot=1
+ if self.runState.campaign then
+  local completed=tonumber(self.runState.normalCount) or 0
+  slot=math.max(1,math.min(9,math.floor(completed)+1))
+ else
+  slot=math.max(1,math.min(9,math.floor(tonumber(self.runState.round) or 1)))
+ end
+ local mult=DensityCfg.getNormalEnemyScale(slot)
+ if not mult or mult<=1.0001 then return 1.0 end
+ u.wcNormalScaled=mult
+ if u.GetBaseMaxHealth and u.SetBaseMaxHealth and u.SetMaxHealth and u.SetHealth then
+  local baseHp=u:GetBaseMaxHealth()
+  if baseHp and baseHp>0 then
+   local newHp=math.floor(baseHp*mult+0.5)
+   u:SetBaseMaxHealth(newHp)
+   u:SetMaxHealth(newHp)
+   u:SetHealth(newHp)
+  end
+ end
+ if u.GetBaseDamageMin and u.SetBaseDamageMin and u.GetBaseDamageMax and u.SetBaseDamageMax then
+  local dMin=u:GetBaseDamageMin()
+  local dMax=u:GetBaseDamageMax()
+  if dMin and dMin>0 then u:SetBaseDamageMin(math.floor(dMin*mult+0.5)) end
+  if dMax and dMax>0 then u:SetBaseDamageMax(math.floor(dMax*mult+0.5)) end
+ end
+ return mult
+end
+
 -- Spawn a single enemy immediately (respecting hard limits unless bypassLimits=true).
 function Manager:spawnUnit(kind,pos,opts)
  opts=opts or {}
@@ -518,6 +556,7 @@ function Manager:spawnUnit(kind,pos,opts)
   u.wcRole=opts.role or u.wcCategory
   u.wcGroupId=opts.groupId
   u.wcTags=opts.tags or {}
+  self:applyNormalEnemyScale(u,opts)
   BossImmunity.apply(u)
   if self.world and self.world.recordSpawn then
    local isSummon=opts.isSummon

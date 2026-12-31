@@ -295,6 +295,7 @@ function Razor.spawnGenerators(mgr, st)
   local g = CreateUnitByName(Razor.CFG.generatorUnitName, pos, true, st.boss, st.boss, DOTA_TEAM_BADGUYS)
   if g and not g:IsNull() then
    g.winterFoe = true
+   g.wcUntameable = true
    g.wc = "razor_generator"
    g:SetMaxHealth(Razor.CFG.generatorHp)
    g:SetHealth(Razor.CFG.generatorHp)
@@ -309,6 +310,7 @@ function Razor.spawnGenerators(mgr, st)
     radius = zR,
     state = "active",
     targetable = true,
+    cleanupEntity = false,
    })
    local zfx = nil
    if ParticleManager then
@@ -465,7 +467,7 @@ end
 -- Dec 28 §3.7: Zeus Arc Lightning jumping across living generators and heroes.
 -- Damages heroes and repairs LIVING generators ONLY (strictly NEVER resurrects dead generators!).
 function Razor.castArcLightning(mgr, st, startTarget)
- if not st or not isAlive(st.boss) then return false, {} end
+ if not st or not isAlive(st.boss) or st.recoveryActive then return false, {} end
  local pool = {}
  for _, g in ipairs(st.generators or {}) do
   if isAlive(g) then pool[#pool + 1] = { unit = g, isGen = true } end
@@ -692,7 +694,8 @@ function Razor.startRecoveryPhase(mgr, st, opts)
   end
   if #live == 0 then return nil end
   local pool = (#diff > 0) and diff or live
-  return pool[1]
+  local idx = (RandomInt and #pool > 1) and RandomInt(1, #pool) or 1
+  return pool[idx]
  end
 
  local active = true
@@ -754,6 +757,7 @@ function Razor.startRecoveryPhase(mgr, st, opts)
  end
 
  if not beginNextFlight(nil) then return false end
+ st.lastRecoveryAt = GameRules:GetGameTime()
 
  Driver.think(mgr, st, DoUniqueString("razor_recovery"), function()
   local ok, res = pcall(function()
@@ -1542,13 +1546,15 @@ function Razor.init()
    local bState = mgr.bosses:getBoss("razor")
    local targets = Driver.tick(mgr, bState, world, now)
    if st.recoveryActive then return end
-   if targets and Razor.countLiveGenerators(st) > 0 then
+   if targets and Razor.countLiveGenerators(st) > 0 and (not st.lastRecoveryAt or now >= (st.nextRecoveryAt or 0)) then
     local hpPct = st.boss.GetHealthPercent and st.boss:GetHealthPercent() or 100
     for _, thr in ipairs(Razor.CFG.recoveryHpThresholds or {}) do
      if hpPct <= thr and not st.recoveryThresholdsUsed[thr] then
-      st.recoveryThresholdsUsed[thr] = true
-      Razor.startRecoveryPhase(mgr, st)
-      return
+      if Razor.startRecoveryPhase(mgr, st) then
+       st.recoveryThresholdsUsed[thr] = true
+       st.lastRecoveryAt = now
+       return
+      end
      end
     end
    end

@@ -252,6 +252,9 @@ function L.startPounce(ownerHero,leaper,target,ability,opts)
  })
  if not lock or (lock.IsNull and lock:IsNull()) then
   leaper.wcPounceCdUntil=0
+  if not isWolf and X.valid(ability) and not opts.alreadyStartedCd and ability.EndCooldown then
+   ability:EndCooldown()
+  end
   return false,"lock_failed"
  end
  lock.wcTarget=target
@@ -420,7 +423,7 @@ function L.selectRageTarget(h,units,currentTarget,searchRadius,closeRadius)
  if #pool==0 then return nil end
  if #pool==1 then return pool[1] end
  -- Avoid getting stuck forever on the same allied target when other valid targets exist
- if currentTarget and currentTarget:GetTeamNumber()==h:GetTeamNumber() then
+ if X.valid(currentTarget) and currentTarget:GetTeamNumber()==h:GetTeamNumber() then
   local alt={}
   for _,u in ipairs(pool) do if u~=currentTarget then alt[#alt+1]=u end end
   if #alt>0 then return alt[RandomInt(1,#alt)] end

@@ -287,6 +287,7 @@ function P.throw(a)
 end
 function P.slam(m,u)
  local h=m.h
+ if h.PassivesDisabled and h:PassivesDisabled() then return end
  local a=h:FindAbilityByName("wc_primal_beast_pulverize")
  if not a or a:GetLevel()<1 or m.grabbing or not X.live(u) or BossImmunity.isBoss(u) or not RollPercentage(math.min(100,C.chance+sfStat(h,"primal_beast_17"))) then return end
  local o=X.original(a)
@@ -326,7 +327,7 @@ function P.slam(m,u)
   X.release(u,lock) X.release(h,own)
   if X.valid(h) then h:FadeGesture(ACT_DOTA_CHANNEL_ABILITY_5) end
   if X.valid(u) then u:FadeGesture(ACT_DOTA_FLAIL) end
-  if hit and X.live(u) then
+  if hit and X.live(u) and X.live(h) then
    local q=u:GetAbsOrigin()
    X.pop("slam",q,slamRadius) h:EmitSound("Hero_PrimalBeast.Pulverize.Impact")
    X.log("SLAM_ONCE",h,u,q)

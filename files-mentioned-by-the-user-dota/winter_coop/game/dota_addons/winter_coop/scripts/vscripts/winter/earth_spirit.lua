@@ -103,8 +103,8 @@ local function clearMagnet(u)
  local old=magnets[u]
  if not old then return end
  magnets[u]=nil
- X.cut(old.fx)
- X.cut(old.ringFx)
+ if old.fx then X.cut(old.fx) old.fx=nil end
+ if old.ringFx then X.cut(old.ringFx) old.ringFx=nil end
 end
 function M.getMagnetState(u)
  local b=magnets[u]
@@ -142,7 +142,8 @@ function R.intercept(k)
  local attack=tonumber(k.is_attack)==1 or k.is_attack==true or ((tonumber(k.entindex_ability_const) or -1)<=0 and srcRanged)
  if attack and not srcRanged then return end
  local a=(k.entindex_ability_const or -1)>0 and EntIndexToHScript(k.entindex_ability_const)
- local bolt=not attack and X.valid(a) and a:GetAbilityName()=="sven_storm_bolt" and not src:HasScepter()
+ local aName=X.valid(a) and a:GetAbilityName() or ""
+ local bolt=not attack and (aName=="sven_storm_bolt" or aName=="wc_sven_storm_bolt") and not src:HasScepter()
  if not attack and not bolt then return end
  if src:HasModifier("modifier_winter_gifts") and attack and (src:GetUnitName()=="npc_dota_hero_techies" or src:GetUnitName()=="npc_dota_hero_drow_ranger") and src:GetRangedProjectileName()==X.fx.empty then return end
  if attack and src:HasModifier("modifier_wc_mistake") then return end
@@ -181,7 +182,7 @@ function R.intercept(k)
  X.timer(field.h,0,function()
   if not X.live(target) then return end
   local t=X.now() local dt=math.min(.05,math.max(.005,t-last)) local step=dt*speed last=t
-  if not turned and X.live(magnet) and field.untilTime>=t and (magnet:GetAbsOrigin()-p):Length2D()<=field.r+step then
+  if not turned and X.live(magnet) and magnets[magnet]==field and field.untilTime>=t and (magnet:GetAbsOrigin()-p):Length2D()<=field.r+step then
    turned=true target=isPush and src or magnet
    if not X.live(target) then return end
    if isPush then
@@ -237,7 +238,8 @@ local shot=R.mod("kick",{MODIFIER_PROPERTY_ATTACK_RANGE_BONUS,MODIFIER_PROPERTY_
 function shot:GetModifierAttackRangeBonus()
  local a=self:GetAbility()
  local p=self and self.GetParent and self:GetParent() or nil
- local dist=(X.valid(a) and type(a.GetSpecialValueFor)=="function" and a:GetSpecialValueFor("rock_distance")) or M.CFG.g1FallbackRockDistance
+ local dist=X.valid(a) and type(a.GetSpecialValueFor)=="function" and a:GetSpecialValueFor("rock_distance")
+ if type(dist)~="number" or dist<=0 then dist=M.CFG.g1FallbackRockDistance end
  local baseRange=(X.valid(p) and type(p.GetBaseAttackRange)=="function" and p:GetBaseAttackRange()) or 0
  return math.max(0,dist+sfStat(p,"earth_spirit_2")-baseRange)
 end
@@ -652,7 +654,7 @@ local gripAb=R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,
    if friend then ParticleManager:SetParticleControl(fx,0,pos) end
    return 0.05
   end,function()
-   if magnets[u]==entry then clearMagnet(u) else X.cut(fx) X.cut(ringFx) end
+   if magnets[u]==entry then clearMagnet(u) end
   end)
  end
  apply()
@@ -666,7 +668,8 @@ local gripAb=R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,
    return .02
   end,function() X.cut(pullFx) end)
   local pullDest=X.safe(u,u:GetAbsOrigin(),clampStepToCourt(u:GetAbsOrigin(),h:GetAbsOrigin(),h))
-  X.arc(h,a,u,pullDest,.4,65,function() pullTimerDone=true end,function() pullTimerDone=true end)
+  local started=X.arc(h,a,u,pullDest,.4,65,function() pullTimerDone=true end,function() pullTimerDone=true end)
+  if not started then pullTimerDone=true end
  end
 end)
 if gripAb then

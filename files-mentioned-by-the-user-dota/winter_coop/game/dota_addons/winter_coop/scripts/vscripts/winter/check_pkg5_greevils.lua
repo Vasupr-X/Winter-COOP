@@ -370,15 +370,15 @@ local function runTests()
  -- (a) Constants, LinkLuaModifier types, 440 free MS, constant 440 drag (1..4)
  -- -------------------------------------------------------------------------
  assert(Evac.CFG.freeSpeed == 440, "freeSpeed must be 440")
- assert(Evac.CFG.dragSpeed == 440, "dragSpeed must be 440")
+ assert(Evac.CFG.dragSpeed == 400, "dragSpeed must be 400")
  assert(Evac.CFG.hitsToDetach == 1, "hitsToDetach must be 1")
  assert(Evac.CFG.detachStunDuration == 1.0, "detachStunDuration must be 1.0")
  assert(Evac.computeDragSpeed(0) == 0, "drag speed with 0 latched must be 0")
  for n = 1, 4 do
-  assert(Evac.computeDragSpeed(n) == 440,
-   "drag speed with " .. n .. " latched Greevil(s) must be strictly 440 (no scaling)")
+  assert(Evac.computeDragSpeed(n) == 400,
+   "drag speed with " .. n .. " latched Greevil(s) must be strictly 400 (R8 author ruling)")
  end
- assert(Evac.computeDragSpeed(10) == 440, "clamped drag speed must stay 440")
+ assert(Evac.computeDragSpeed(10) == 400, "clamped drag speed must stay 400")
 
  local linked = env.getLinkedMods()
  assert(linked.modifier_wc_greevil_free and linked.modifier_wc_greevil_free.motion == LUA_MODIFIER_MOTION_NONE,
@@ -436,7 +436,7 @@ local function runTests()
   local startFwdX = hero:GetForwardVector().x
   drag:UpdateHorizontalMotion(hero, dt)
   local movedY = hero:GetAbsOrigin().y - startY
-  assertNear(movedY, 440 * dt, 1e-3, "drag step for count=" .. count .. " must be exactly 440*dt")
+  assertNear(movedY, 400 * dt, 1e-3, "drag step for count=" .. count .. " must be exactly 400*dt")
   speedsByCount[count] = movedY / dt
   assertNear(hero:GetForwardVector().x, startFwdX, 1e-5,
    "drag must NOT override hero forward vector (keeps self-rescue turning free)")
@@ -508,7 +508,7 @@ local function runTests()
   "drag must re-acquire horizontal motion controller after Hook ends")
  local resumeY = hero:GetAbsOrigin().y
  dragMod:UpdateHorizontalMotion(hero, 0.05)
- assertNear(hero:GetAbsOrigin().y, resumeY + 440 * 0.05, 1e-3, "drag must resume at 440 u/s after Hook ends")
+ assertNear(hero:GetAbsOrigin().y, resumeY + 400 * 0.05, 1e-3, "drag must resume at 400 u/s after Hook ends")
 
  -- -------------------------------------------------------------------------
  -- (c) modifier_wc_greevil_latched: ACT_DOTA_RUN, dragDir, slot follow,

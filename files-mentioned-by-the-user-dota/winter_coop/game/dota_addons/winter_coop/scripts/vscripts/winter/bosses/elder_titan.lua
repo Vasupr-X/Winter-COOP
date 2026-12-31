@@ -819,6 +819,20 @@ function ET.steerBehavior(st, boss, target, range, ctx)
  return false
 end
 
+local function finishAstralAttack(st, interrupted, reason)
+ local bosses = st and st.manager and st.manager.bosses
+ if not bosses or not bosses.getBoss then return end
+ local b = bosses:getBoss("elder_titan")
+ if not b or not b.activeAttack or b.activeAttack.id ~= "astral_spirits" then return end
+ if interrupted and bosses.interruptAttack then
+  bosses:interruptAttack("elder_titan", reason or "interrupted")
+ elseif bosses.finishAttack then
+  bosses:finishAttack("elder_titan", "astral_spirits")
+ else
+  b.activeAttack = nil
+  b.busyUntil = 0
+ end
+end
 local function close(st)
  if not st or st.closed then return end
  st.closed=true
@@ -842,6 +856,7 @@ local function close(st)
  st.pitHoldingAtRim=false
  st.floorNav=nil
  st.castLockUntil=0
+ finishAstralAttack(st,true,"closed")
  st.bonusStacks=0
  for h in pairs(st.affected) do clearHero(h) end
  for _,h in pairs(st.team or {}) do clearHero(h) end
@@ -859,6 +874,7 @@ local function frame(st)
    st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
    st.boss.wcBusy=nil
   end
+  finishAstralAttack(st,false)
  end
  if st.boss:IsStunned() or st.boss:IsHexed() then
   if st.restorative then interruptRestorative(st) end
@@ -867,6 +883,7 @@ local function frame(st)
    st.castLockUntil=0
    st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
    st.boss.wcBusy=nil
+   finishAstralAttack(st,true,"cc_interrupted")
   end
  end
  if st.restorative and tNow>=st.restorative.due then
@@ -1036,7 +1053,17 @@ function ET.init()
      { id = "phase_2", minHpPct = 0 },
     },
     patterns = {
-     { id = "astral_spirits", cooldown = effCfg.spiritCooldown or effCfg.spiritCastInterval or ET.CFG.spiritCooldown, priority = 3.5 },
+     {
+      id = "astral_spirits",
+      cooldown = effCfg.spiritCooldown or effCfg.spiritCastInterval or ET.CFG.spiritCooldown,
+      priority = 3.5,
+      execute = function()
+       if not ET.castAstralSpirits(mgr, st) then
+        error("astral_spirits_unavailable", 0)
+       end
+       st.nextActionAt = math.max(st.nextActionAt or 0, now() + 2.5)
+      end,
+     },
      { id = "splitter_line", cooldown = 11, priority = 1.5, major = true },
      { id = "splitter_cross", cooldown = 13, priority = 1.7, major = true, prefersCluster = true },
      { id = "splitter_radial", cooldown = 15, priority = 1.8, major = true },

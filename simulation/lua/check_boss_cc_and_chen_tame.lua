@@ -292,6 +292,7 @@ local NON_CC_ALLOWED = {
 }
 
 local ALLOWED_SMALL = {
+    "npc_winter_walrus_small",
     "npc_winter_wolf",
     "npc_winter_vhoul",
     "npc_winter_ghost",
@@ -309,11 +310,15 @@ local ALLOWED_MEDIUM = {
     "npc_winter_alpha",
     "npc_winter_wraith",
     "npc_winter_troll_healer",
+}
+
+local R8_FORBIDDEN = {
     "npc_winter_troll_net",
     "npc_winter_golem_granite",
     "npc_winter_wildwing_ripper",
     "npc_winter_bear_large",
     "npc_winter_clockwerk",
+    "npc_winter_walrus_large",
 }
 
 local FORBIDDEN_CAPTAINS = {
@@ -373,8 +378,8 @@ local function checkFilter(modName, parent, caster)
     })
 end
 
--- 1. Exhaustive npc_units_custom.txt audit (all 67 defs covered)
-check("all_67_npc_units_custom_categorized", function()
+-- 1. Exhaustive npc_units_custom.txt audit (all 69 defs covered)
+check("all_69_npc_units_custom_categorized", function()
     local f = assert(io.open(ADDON_ROOT .. "/scripts/npc/npc_units_custom.txt", "r"))
     local seen = 0
     for line in f:lines() do
@@ -386,7 +391,7 @@ check("all_67_npc_units_custom_categorized", function()
         end
     end
     f:close()
-    assert(seen == 67, "Expected 67 unit defs in npc_units_custom.txt, got " .. tostring(seen))
+    assert(seen == 69, "Expected 69 unit defs in npc_units_custom.txt, got " .. tostring(seen))
 end)
 
 -- 2. Slows migrated out of ALLOWED_NON_CC_MODIFIERS + no false-positive on BLOCKED_TOKENS
@@ -580,6 +585,7 @@ check("chen_wc_tame_fail_closed_all_9_encounters_and_bosses", function()
         local h = loadChenHarness()
 
         local forbidden = {}
+        for _, name in ipairs(R8_FORBIDDEN) do forbidden[#forbidden + 1] = makeUnit(name, DOTA_TEAM_BADGUYS, { winterFoe = true }) end
         for _, n in ipairs(MAIN_BOSSES) do forbidden[#forbidden + 1] = makeUnit(n, DOTA_TEAM_BADGUYS, { winterFoe = true, boss = true }) end
         for _, n in ipairs(FORBIDDEN_CAPTAINS) do forbidden[#forbidden + 1] = makeUnit(n, DOTA_TEAM_BADGUYS, { winterFoe = true, captain = true, wcCategory = "captain" }) end
         for _, n in ipairs(FORBIDDEN_SUMMONS) do forbidden[#forbidden + 1] = makeUnit(n, DOTA_TEAM_BADGUYS, { winterFoe = true }) end

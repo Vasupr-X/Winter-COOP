@@ -363,7 +363,13 @@ function M:OnAbilityExecuted(e)
  end
  if self:has("pudge",3) and k=="pudge_dismember" then Y.pudge.eat(self,u,a) end
  if k=="pudge_dismember" then adjustNativeCooldown(h,a,"pudge_14")
+ elseif k=="pudge_meat_hook" then adjustNativeCooldown(h,a,"pudge_3")
  elseif k=="pudge_meat_shield" or k=="pudge_flesh_heap" then adjustNativeCooldown(h,a,"pudge_10")
+ elseif k=="puck_illusory_orb" then adjustNativeCooldown(h,a,"puck_3")
+ elseif k=="puck_phase_shift" then adjustNativeCooldown(h,a,"puck_9")
+ elseif k=="puck_dream_coil" then adjustNativeCooldown(h,a,"puck_14")
+ elseif k=="faceless_void_chronosphere" then adjustNativeCooldown(h,a,"faceless_void_13")
+ elseif k=="wisp_spirits" then adjustNativeCooldown(h,a,"wisp_6")
  elseif k=="sven_storm_bolt" then adjustNativeCooldown(h,a,"sven_3")
  elseif k=="sven_gods_strength" then
   adjustNativeCooldown(h,a,"sven_15")
@@ -406,8 +412,11 @@ function M:OnAbilityExecuted(e)
  elseif k=="lich_frost_shield" then
   adjustNativeCooldown(h,a,"lich_7")
   local shieldBonus=sfStat(h,"lich_6")
-  if self:has("lich",2) and live(u) and u:IsRealHero() then
-   u:AddNewModifier(h,a,"modifier_wc_rescue",{duration=a:GetSpecialValueFor("duration")+shieldBonus})
+  if self:has("lich",2) and live(u) and u:IsRealHero() and not u:IsIllusion() and u:GetTeamNumber()==h:GetTeamNumber() then
+   local baseDur=(a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("duration"))) or 0
+   if baseDur<=0 then baseDur=5 end
+   local dur=math.max(0.1,baseDur+shieldBonus)
+   u:AddNewModifier(h,a,"modifier_wc_rescue",{duration=dur,heal_pct=25+sfStat(h,"lich_8")})
   end
   if shieldBonus~=0 and live(u) then
    -- UNVERIFIED_L3: confirm modifier_lich_frost_shield is already attached within 0.03s of OnAbilityExecuted.
@@ -614,27 +623,39 @@ function M:OnIntervalThink()
     self.globalLastPos=curPos
    end
   end
+  local deadWords,dueWords={},{}
   for u,w in pairs(self.words) do
-   if not enemy(u) then R.X.cut(w.fx) self.words[u]=nil
-   elseif t>=w.at then
-    R.X.cut(w.fx) R.X.pop("wordhit",nil,nil,u) u:EmitSound("Hero_Silencer.LastWord.Damage")
-    self.words[u]=nil
-    for _,v in ipairs(near(h,u:GetAbsOrigin(),390+sfStat(h,"silencer_10"))) do
-     if self:has(S,3) then
-      if enemy(v) and not w.seen[v] then self:record(3) end
-      if not self.words[v] then self:word(v,w.a,w.seen,w.chainId,w.hitCounts) end
-     end
-     w.hitCounts[v]=(w.hitCounts[v] or 0)+1
-     local mult=G.lastWordChainScale(w.hitCounts[v])
-     if mult>0 then
-      local lwLvl=math.max(1,math.min(4,(w.a and w.a.GetLevel and w.a:GetLevel()) or 1))
-      local baseLwDmg=(w.a and w.a.GetSpecialValueFor and tonumber(w.a:GetSpecialValueFor("damage"))) or 0
-      if baseLwDmg<=0 then baseLwDmg=({120,160,200,240})[lwLvl] end
-      local baseIntMult=(w.a and w.a.GetSpecialValueFor and tonumber(w.a:GetSpecialValueFor("int_multiplier"))) or 0
-      if baseIntMult<=0 then baseIntMult=({1,1.5,2,2.5})[lwLvl] end
-      local intDiff=math.max(0,safeInt(h)-safeInt(v))
-      local lwDmg=baseLwDmg+sfStat(h,"silencer_8")+intDiff*(baseIntMult+sfStat(h,"silencer_9"))
-      hit(h,v,lwDmg*mult,w.a)
+   if not enemy(u) then deadWords[#deadWords+1]={u=u,w=w}
+   elseif t>=w.at then dueWords[#dueWords+1]={u=u,w=w} end
+  end
+  for _,item in ipairs(deadWords) do
+   R.X.cut(item.w.fx) self.words[item.u]=nil
+  end
+  for _,item in ipairs(dueWords) do
+   local u,w=item.u,item.w
+   if self.words[u]==w then
+    if not enemy(u) then
+     R.X.cut(w.fx) self.words[u]=nil
+    else
+     R.X.cut(w.fx) R.X.pop("wordhit",nil,nil,u) u:EmitSound("Hero_Silencer.LastWord.Damage")
+     self.words[u]=nil
+     for _,v in ipairs(near(h,u:GetAbsOrigin(),390+sfStat(h,"silencer_10"))) do
+      if self:has(S,3) then
+       if enemy(v) and not w.seen[v] then self:record(3) end
+       if not self.words[v] then self:word(v,w.a,w.seen,w.chainId,w.hitCounts) end
+      end
+      w.hitCounts[v]=(w.hitCounts[v] or 0)+1
+      local mult=G.lastWordChainScale(w.hitCounts[v])
+      if mult>0 then
+       local lwLvl=math.max(1,math.min(4,(w.a and w.a.GetLevel and w.a:GetLevel()) or 1))
+       local baseLwDmg=(w.a and w.a.GetSpecialValueFor and tonumber(w.a:GetSpecialValueFor("damage"))) or 0
+       if baseLwDmg<=0 then baseLwDmg=({120,160,200,240})[lwLvl] end
+       local baseIntMult=(w.a and w.a.GetSpecialValueFor and tonumber(w.a:GetSpecialValueFor("int_multiplier"))) or 0
+       if baseIntMult<=0 then baseIntMult=({1,1.5,2,2.5})[lwLvl] end
+       local intDiff=math.max(0,safeInt(h)-safeInt(v))
+       local lwDmg=baseLwDmg+sfStat(h,"silencer_8")+intDiff*(baseIntMult+sfStat(h,"silencer_9"))
+       hit(h,v,lwDmg*mult,w.a)
+      end
      end
     end
    end

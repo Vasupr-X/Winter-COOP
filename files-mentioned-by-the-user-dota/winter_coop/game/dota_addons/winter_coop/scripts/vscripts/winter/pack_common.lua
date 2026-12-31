@@ -23,13 +23,14 @@ function X.precache(ctx)
  for _,p in pairs(X.models) do PrecacheResource("model",p,ctx) end
  for _,k in ipairs({"techies","sven","primal_beast"}) do PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx) end
 end
-function X.valid(u) return u and not u:IsNull() end
-function X.live(u) return X.valid(u) and u:IsAlive() end
+function X.valid(u) return u and (not u.IsNull or not u:IsNull()) end
+function X.live(u) return X.valid(u) and (not u.IsAlive or u:IsAlive()) end
 function X.canTame(u,caster)
  return BossImmunity.isTameableByChen(u,caster)
 end
 function X.ordinary(u)
- if not u or (u.IsNull and u:IsNull()) or not u.winterFoe or u.wcTamed then return false end
+ if not X.live(u) or not u.winterFoe or u.wcTamed or u.wcUntameable then return false end
+ if BossImmunity.isR8TameExcluded(u) then return false end
  if u.captain or u.elite or u.boss or u.winterBoss or u.wcDuelist or u.wcSparringBot or u.wcPractice or u.wcDummy then return false end
  if u.wc=="mirror_copy" or u.wcCategory=="boss" or u.wcCategory=="captain" or u.wcCategory=="elite" or u.wcRole=="captain" then return false end
  if BossImmunity.isBoss(u) then return false end

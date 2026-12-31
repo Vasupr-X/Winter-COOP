@@ -764,7 +764,7 @@ end
 
 function Jakiro.castSweepingDualBreath(mgr, st, targetPos, opts)
  if not st or not isAlive(st.boss) then return false end
- if st.sweeping then return false end
+ if st.sweeping or st.diveActive then return false end
  opts = opts or {}
  local origin = st.boss:GetAbsOrigin()
  local arcRad = opts.arcRad or Jakiro.CFG.dualBreathArcRad
@@ -963,7 +963,9 @@ function Jakiro.castCircularDiveRing(mgr, st, ringKind, opts)
  st.nextRingKind = (kind == "fire") and "ice" or "fire"
 
  local diveDur = math.max(0.2, Jakiro.CFG.ringDiveDuration)
- local segCount = math.max(6, Jakiro.CFG.ringSegments)
+ local maxStep = math.max(120, (Jakiro.CFG.ringTrailRadius or 180) * 1.6)
+ local minSegsForRadius = math.ceil((2 * math.pi * ringRadius) / maxStep)
+ local segCount = math.max(6, Jakiro.CFG.ringSegments, minSegsForRadius)
  local ringDur = Jakiro.CFG.ringDuration
  local moveTime = math.max(0.1, Jakiro.CFG.ringCenterMoveTime)
  local stepDt = 0.05
@@ -1073,13 +1075,14 @@ function Jakiro.castCircularDiveRing(mgr, st, ringKind, opts)
     finishDive("ring_complete", true)
     st.sweepDir = -(st.sweepDir or -1)
     local targetPt = ringCenter + Vector(math.cos(startAng), math.sin(startAng), 0) * Jakiro.CFG.dualBreathRange
-    Jakiro.castSweepingDualBreath(mgr, st, targetPt, {
+    local okSweep = Jakiro.castSweepingDualBreath(mgr, st, targetPt, {
      windup = Jakiro.CFG.ringSweepWindup,
      duration = Jakiro.CFG.ringSweepDuration,
      arcRad = math.pi * 2,
      sweepDir = st.sweepDir,
      fromCenter = true,
     })
+    if not okSweep and isAlive(st.boss) then st.boss.wcBusy = false end
     return nil
    end
    return stepDt
@@ -1136,6 +1139,7 @@ function Jakiro.init()
    local c = mgr.arena and mgr.arena.center or Vector(0, 0, 0)
    local spawnY = (ArenaCfg.active().bossSpawns and ArenaCfg.active().bossSpawns.defaultOffsetY) or 620
    local boss = CreateUnitByName(Jakiro.CFG.unitName, c + Vector(0, spawnY, 0), true, nil, nil, DOTA_TEAM_BADGUYS)
+   if not boss or boss:IsNull() then return end
    boss.winterFoe = true
    boss.boss = true
    boss.wc = "jakiro"

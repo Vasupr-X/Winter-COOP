@@ -406,8 +406,10 @@ function L.finish(h,reason)
  local wasInterrupted=(reason=="interrupted" or reason=="motion_controller_rejected" or s.stopReason=="interrupted")
  if X.valid(s.motionMod) then
   if s.motionMod._interrupted then wasInterrupted=true end
-  s.motionMod._stopped=true
-  s.motionMod:Destroy()
+  if not s.motionMod._stopped then
+   s.motionMod._stopped=true
+   s.motionMod:Destroy()
+  end
  end
  s.motionMod=nil
  detach(s)
@@ -421,7 +423,8 @@ function L.finish(h,reason)
   if X.valid(slot.a) then
    if slot.replacement then
     h:SwapAbilities(slot.a:GetAbilityName(),slot.replacement,slot.active,false)
-    h:FindAbilityByName(slot.replacement):SetHidden(true)
+    local rep=h:FindAbilityByName(slot.replacement)
+    if rep then rep:SetHidden(true) end
    end
    slot.a:SetHidden(slot.hidden) slot.a:SetActivated(slot.active)
   end
@@ -449,6 +452,11 @@ function wc_orbit:OnSpellStart()
   end
  end
  local o=h:FindAbilityByName("lich_chain_frost")
+ if not o or (o.IsNull and o:IsNull()) or not legal(h,u) then
+  self:EndCooldown()
+  return
+ end
+ if h.wcOrbit then L.finish(h,"recast") end
  local initCenter=u:GetAbsOrigin()
  local launchLoc=h:GetAbsOrigin()+Vector(0,0,110)
  local nowT=X.now()

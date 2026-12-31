@@ -181,7 +181,7 @@ function B.jump(a)
  notify(1)
  local first=true
  local function hop()
-  if not X.live(h) or state.stop or not a:IsActivated() or h:IsStunned() or h:IsRooted() or h:IsSilenced() then finish() return end
+  if not X.live(h) or not a or (a.IsNull and a:IsNull()) or not o or (o.IsNull and o:IsNull()) or state.stop or not a:IsActivated() or (a.IsHidden and a:IsHidden()) or h:IsStunned() or (h.IsHexed and h:IsHexed()) or h:IsRooted() or h:IsSilenced() then finish() return end
   local p=h:GetAbsOrigin()
   local hp,mp=B.cost(h)
   local d=state.dest-p d.z=0
