@@ -37,7 +37,19 @@
   - `gen2_lua`: `1/8 VICTORY`, `mean_deaths=3.00`, `mean_dmg=30 877`.
   - `pkg9v1_lua`: `1/8 VICTORY`, `mean_deaths=3.38`, `mean_dmg=28 583`.
   - `r8_boss_v1_upd85`: `0/8 VICTORY` (без экипировки), `mean_deaths=3.88`, `mean_dmg=29 364`.
-- **Вердикт по модели:** `r8_boss_v1_upd85` сохраняется в статусе **`EXPERIMENTAL`** (без замены `gen2_lua`/`pkg9v1_lua`) до дообучения с реалистичной экипировкой Актов II–III.
+- **Вердикт по модели:** `r8_boss_v1_upd85` сохраняется в статусе **`EXPERIMENTAL`** (без замены `gen2_lua`/`pkg9v1_lua`).
+
+### 1.4 Сбалансированное 18-геройное обучение `exported_hero_policy_r8_multi_v2.lua` (`upd 90`, паритет `2.994e-07`, `200/200` argmax) и полные 3-актовые забеги (Акты I–III)
+Источники: `simulation/artifacts/r8_multi_v2_comparison.json`, `simulation/artifacts/r8_full_campaign_acts123_eval.json`, `simulation/artifacts/r8_active_items_audit.json` (`0` ошибок).
+
+- **Акт I (`--r8-evac`, 5 пресетов / 18 героев × 6 смешанных сценариев `ogre_duo, treant, enigma, trolls, wolf, ghost`):**
+  - `v1_classic` (`seed=921`): `gen2_lua` `TIMEOUT` → **`r8_multi_v2_upd90` `VICTORY`** (`12` смертей, `292` спасений союзников, `13` кастов в эвакуации).
+  - `v4_control_burst` (`seed=922`): `gen2_lua` `TIMEOUT` и `r8_boss_v1` `TIMEOUT` → **`r8_multi_v2_upd90` `VICTORY`** (`13` смертей, **`330` спасений (+33% к `gen2_lua`)**, `30` кастов в эвакуации).
+  - **Итог:** `r8_multi_v2_upd90` дала **`2/2 VICTORY`** на Акте I `--r8-evac` против `0/2` у `gen2_lua` и `1/2` у `r8_boss_v1` без переобучения под одного босса.
+- **Полные 3-актовые забеги (`--full-campaign --r8-evac`, 33 стадии, 9 живых эвакуаций):**
+  - `v2_core` (`seed=941`, `baseline_scripted`): **`VICTORY`** (33 стадии, 9 эвакуаций, **`9` способностей + `24` каста активных предметов**, `12` уникальных предметов, `0` ошибок) → `demo_r8_full_campaign_acts123_live_evac.json`.
+  - `v1_classic` (`seed=942`, `baseline_scripted`): **`VICTORY`** (33 стадии, 9 эвакуаций, **`48` способностей + `6` кастов активных предметов**, `0` ошибок) → `demo_r8_full_campaign_v1_classic_acts123.json` + 3-актовая Хроника `r8_full_campaign_chronicle.json`.
+- **Активные предметы (`r8_active_items_audit.json`):** исправлен дефект адаптера `item_blade_mail` (`s2_adapter.lua:1533`), **7/7 активных предметов** подтверждены с реальным кастом и КД (`0` ошибок); добавлено спасение союзников хуком Pudge (`wc_reverse_hook`/`pudge_meat_hook`), защита `wisp_tether` и нормализация `fwd` в `wc_runtime.lua`.
 
 ---
 

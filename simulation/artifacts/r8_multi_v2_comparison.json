@@ -1,0 +1,58 @@
+{
+  "schema": "r8_multi_v2_comparison_v1",
+  "parity": {
+    "num_samples": 200,
+    "seed": 12345,
+    "atol": 1e-05,
+    "max_abs_diff": 2.9941662860188956e-07,
+    "mean_abs_diff": 3.534863840182287e-08,
+    "argmax_matches": 200,
+    "argmax_agreement": 1.0,
+    "draft_max_abs_diff": 4.1489912505632276e-08,
+    "draft_mean_abs_diff": 8.93239147650397e-09,
+    "draft_argmax_matches": 200,
+    "draft_argmax_agreement": 1.0,
+    "passed": true
+  },
+  "act1_rows": [
+    {
+      "preset": "v1_classic",
+      "seed": 921,
+      "policy": "r8_multi_v2_upd90",
+      "outcome": "VICTORY",
+      "hero_deaths": 12,
+      "wipes": 0,
+      "total_damage_dealt": 81278.0,
+      "evac_ally_rescues": 292,
+      "evac_ability_casts": 13,
+      "evac_item_casts": 0,
+      "evac_all_cleared_detached": true,
+      "runtime_errors": 0,
+      "wall_s": 50.83
+    },
+    {
+      "preset": "v4_control_burst",
+      "seed": 922,
+      "policy": "r8_multi_v2_upd90",
+      "outcome": "VICTORY",
+      "hero_deaths": 13,
+      "wipes": 0,
+      "total_damage_dealt": 108724.0,
+      "evac_ally_rescues": 330,
+      "evac_ability_casts": 30,
+      "evac_item_casts": 0,
+      "evac_all_cleared_detached": true,
+      "runtime_errors": 0,
+      "wall_s": 50.39
+    }
+  ],
+  "full_v1_summary": {
+    "outcome": "VICTORY",
+    "stages_count": 33,
+    "hero_deaths": 54,
+    "evac_count": 9,
+    "runtime_errors": 0,
+    "saved_replay": "demo_r8_full_campaign_v1_classic_acts123.json",
+    "wall_s": 115.95
+  }
+}

@@ -1679,7 +1679,8 @@ local function tryEvacAbilityOrItem(h, nav, roomPos, distToRoom, isDragged, near
                     end
                 elseif (nm == "item_force_staff" or nm == "item_hurricane_pike") and distToRoom > 450 and not isDragged and dlen > 1 then
                     local fwd = h.GetForwardVector and h:GetForwardVector() or nil
-                    local aligned = fwd and ((fwd.x * dirX + fwd.y * dirY) > 0.7)
+                    local flen = fwd and math.sqrt((fwd.x or 0) ^ 2 + (fwd.y or 0) ^ 2) or 0
+                    local aligned = flen > 1e-4 and (((fwd.x / flen) * dirX + (fwd.y / flen) * dirY) > 0.7)
                     if aligned and execGuardedCast(h, it, "target", h) then
                         h._wcLastEvacCastAt = now
                         if evacStats then evacStats.evacItemCasts = evacStats.evacItemCasts + 1 end
@@ -1703,9 +1704,36 @@ local function tryEvacAbilityOrItem(h, nav, roomPos, distToRoom, isDragged, near
                     if ally and ally ~= h and not ally:IsNull() and ally:IsAlive() then
                         local ap = ally:GetAbsOrigin()
                         local ad = math.sqrt((ap.x - hp.x) ^ 2 + (ap.y - hp.y) ^ 2)
-                        local allyNeed = ally:HasModifier("modifier_wc_greevil_drag") or ((ally.GetHealthPercent and ally:GetHealthPercent() or 100) < 70)
-                        if allyNeed and ad <= 900 then
+                        local allyDragged = ally:HasModifier("modifier_wc_greevil_drag")
+                        -- Avoid pulling Io north into Old Year onto a dragged ally; Frost Shield is always safe
+                        local safeForCast = (aname ~= "wisp_tether") or (not allyDragged)
+                        local allyNeed = allyDragged or ((ally.GetHealthPercent and ally:GetHealthPercent() or 100) < 70)
+                        if safeForCast and allyNeed and ad <= 900 then
                             if execGuardedCast(h, ab, "target", ally) then
+                                h._wcLastEvacCastAt = now
+                                if evacStats then evacStats.evacAbilityCasts = evacStats.evacAbilityCasts + 1 end
+                                return true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 2b. Pudge Hook ally rescue (pull lagging or dragged ally toward safe room when Pudge is closer to safety)
+        for _, hname in ipairs({ "wc_reverse_hook", "pudge_meat_hook" }) do
+            local hab = h:FindAbilityByName(hname)
+            if hab and not hab:IsNull() and hab.IsFullyCastable and hab:IsFullyCastable()
+                and (not hab.IsHidden or not hab:IsHidden())
+                and (hab.IsActivated == nil or hab:IsActivated() == true) then
+                for pid = 0, 3 do
+                    local ally = team[pid]
+                    if ally and ally ~= h and not ally:IsNull() and ally:IsAlive() then
+                        local ap = ally:GetAbsOrigin()
+                        local allyDistRoom = math.sqrt((roomPos.x - ap.x) ^ 2 + (roomPos.y - ap.y) ^ 2)
+                        local ad = math.sqrt((ap.x - hp.x) ^ 2 + (ap.y - hp.y) ^ 2)
+                        if allyDistRoom > distToRoom + 260 and ad >= 260 and ad <= 1150 then
+                            if execGuardedCast(h, hab, "pos", Vector(ap.x, ap.y, ap.z or 0)) then
                                 h._wcLastEvacCastAt = now
                                 if evacStats then evacStats.evacAbilityCasts = evacStats.evacAbilityCasts + 1 end
                                 return true

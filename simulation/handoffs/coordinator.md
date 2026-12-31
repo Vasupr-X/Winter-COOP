@@ -134,6 +134,11 @@
        - Пойман и исправлен реальный краш симулятора в `sim_runner.lua:499` (`inferRole` → `HordeAI.inferRole` в `inferEnemyCategory`).
        - `baseline_scripted` (`--full-campaign --r8-evac`, `seed=941`): **`VICTORY`** по всем **33 стадиям** (Акты I–III, **9** живых эвакуаций, **`9` способностей + `24` каста активных предметов**, `12` уникальных предметов, `0` ошибок); сохранён полный 3-актовый реплей `demo_r8_full_campaign_acts123_live_evac.json`.
        - `fullstack_r8_boss_v1`: `TIMEOUT` на `ogre_duo` (`17` смертей, `3` эвакуации, `5+4` кастов, `11` предметов, `0` ошибок).
+    8. Сбалансированная 18-геройная модель `exported_hero_policy_r8_multi_v2.lua` (`upd 90`, паритет `2.994e-07`, `200/200`) и 3-актовый `v1_classic` (`R8-T11`, `0` ошибок):
+       - Обучена на всех 5 пресетах (18/18 героев) × 6 смешанных сценариях (`ogre_duo, treant, enigma, trolls, wolf, ghost`, `<= 2 vCPU`).
+       - Акт I `--r8-evac`: **`2/2 VICTORY`** (`v1_classic` `12d`, `v4_control_burst` `13d`, `330` спасений союзников, **+33% к `gen2_lua`**) против `0/2` у `gen2_lua` и `1/2` у `r8_boss_v1`.
+       - Полный 3-актовый забег `v1_classic` (`seed=942`, `--full-campaign --r8-evac`): **`VICTORY`** (33 стадии, 9 эвакуаций, `48+6` кастов, `0` ошибок), реплей `demo_r8_full_campaign_v1_classic_acts123.json`, Хроника `r8_full_campaign_chronicle.json`.
+       - В `wc_runtime.lua` добавлены Pudge Hook ally rescue, защита `wisp_tether` от Старого Года и нормализация `fwd` для Force Staff; `r8_multi_v2` добавлена в `lab_server.py`.
     4. Индивидуальное поведение боссов и противников.
     5. Сравнительные эксперименты и обучение моделей.
     - *`R8-T2` (производительность `Stage5 seed10`) переведена во второстепенные: заниматься только если реально тормозит эксперименты, не тратить ресурсы ради формального лимита `120 с`.*
