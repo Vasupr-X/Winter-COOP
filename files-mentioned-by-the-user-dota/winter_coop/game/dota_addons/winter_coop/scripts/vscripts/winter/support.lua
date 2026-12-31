@@ -689,6 +689,11 @@ function B.filterDamage(m,e)
  if not m or not e then return pass end
  m.brewFilterWired=true
  if m.staggerTick or raw<=0 then return pass end
+ local dflags=tonumber(e.damage_flags or e.damage_flags_const) or 0
+ local hpLossFlag=rawget(_G,"DOTA_DAMAGE_FLAG_HPLOSS") or 0
+ local nonLethalFlag=rawget(_G,"DOTA_DAMAGE_FLAG_NON_LETHAL") or 0
+ local isHpLoss=(hpLossFlag~=0 and bit and bit.band(dflags,hpLossFlag)~=0) or false
+ local isNonLethal=(nonLethalFlag~=0 and bit and bit.band(dflags,nonLethalFlag)~=0) or false
  local h=m.h
  local victim=e.victim or (e.entindex_victim_const and e.entindex_victim_const>0 and EntIndexToHScript(e.entindex_victim_const))
  local attacker=e.attacker or (e.entindex_attacker_const and e.entindex_attacker_const>0 and EntIndexToHScript(e.entindex_attacker_const))
@@ -697,6 +702,7 @@ function B.filterDamage(m,e)
   e.damage=0
   return {allow=false,originalDamage=raw,immediateDamage=0,deferredDamage=0,triggeredShells=false,applied=true,reason="in_spirit_shells"}
  end
+ if isHpLoss and attacker==victim then return pass end
  local passivesOff=h.PassivesDisabled and h:PassivesDisabled() or false
  local immediate,delayed,dur=raw,0,B.CFG.staggerDuration
  if not passivesOff then
@@ -704,7 +710,7 @@ function B.filterDamage(m,e)
   immediate,delayed,dur=B.computeDelayedDamage(raw,hasShard)
  end
  local curHp=h:GetHealth() or 0
- if immediate>=curHp then
+ if not isNonLethal and immediate>=curHp then
   local canShell,split=B.canTriggerShells(m)
   if canShell then
    if B.enterSpiritShells(m,split) then

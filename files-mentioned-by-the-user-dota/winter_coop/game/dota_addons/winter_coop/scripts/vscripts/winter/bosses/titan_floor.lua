@@ -1158,6 +1158,15 @@ end
 -- One transaction for the whole field. No phase/age/percentage policy here.
 function F.restoreAll(m,st,opts)
  local restored=0
+ if st and st.falls then
+  for h,f in pairs(st.falls) do
+   st.falls[h]=nil
+   if valid(h) and h.RemoveModifierByName then h:RemoveModifierByName("modifier_wc_et_fall") end
+   if live(h) and f and f.pos and FindClearSpaceForUnit then
+    FindClearSpaceForUnit(h,ground(f.pos),true)
+   end
+  end
+ end
  local animate=type(opts)=="table" and opts.animate==true
  local c=(st and st.cfg) or {}
  local time=now()

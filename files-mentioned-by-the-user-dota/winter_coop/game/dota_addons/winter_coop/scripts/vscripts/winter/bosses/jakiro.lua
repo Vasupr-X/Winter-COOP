@@ -963,7 +963,9 @@ function Jakiro.castCircularDiveRing(mgr, st, ringKind, opts)
  st.nextRingKind = (kind == "fire") and "ice" or "fire"
 
  local diveDur = math.max(0.2, Jakiro.CFG.ringDiveDuration)
- local segCount = math.max(6, Jakiro.CFG.ringSegments)
+ local maxStep = math.max(120, (Jakiro.CFG.ringTrailRadius or 180) * 1.6)
+ local minSegsForRadius = math.ceil((2 * math.pi * ringRadius) / maxStep)
+ local segCount = math.max(6, Jakiro.CFG.ringSegments, minSegsForRadius)
  local ringDur = Jakiro.CFG.ringDuration
  local moveTime = math.max(0.1, Jakiro.CFG.ringCenterMoveTime)
  local stepDt = 0.05

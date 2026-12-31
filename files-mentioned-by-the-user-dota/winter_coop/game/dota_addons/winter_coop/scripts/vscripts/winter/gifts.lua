@@ -617,27 +617,39 @@ function M:OnIntervalThink()
     self.globalLastPos=curPos
    end
   end
+  local deadWords,dueWords={},{}
   for u,w in pairs(self.words) do
-   if not enemy(u) then R.X.cut(w.fx) self.words[u]=nil
-   elseif t>=w.at then
-    R.X.cut(w.fx) R.X.pop("wordhit",nil,nil,u) u:EmitSound("Hero_Silencer.LastWord.Damage")
-    self.words[u]=nil
-    for _,v in ipairs(near(h,u:GetAbsOrigin(),390+sfStat(h,"silencer_10"))) do
-     if self:has(S,3) then
-      if enemy(v) and not w.seen[v] then self:record(3) end
-      if not self.words[v] then self:word(v,w.a,w.seen,w.chainId,w.hitCounts) end
-     end
-     w.hitCounts[v]=(w.hitCounts[v] or 0)+1
-     local mult=G.lastWordChainScale(w.hitCounts[v])
-     if mult>0 then
-      local lwLvl=math.max(1,math.min(4,(w.a and w.a.GetLevel and w.a:GetLevel()) or 1))
-      local baseLwDmg=(w.a and w.a.GetSpecialValueFor and tonumber(w.a:GetSpecialValueFor("damage"))) or 0
-      if baseLwDmg<=0 then baseLwDmg=({120,160,200,240})[lwLvl] end
-      local baseIntMult=(w.a and w.a.GetSpecialValueFor and tonumber(w.a:GetSpecialValueFor("int_multiplier"))) or 0
-      if baseIntMult<=0 then baseIntMult=({1,1.5,2,2.5})[lwLvl] end
-      local intDiff=math.max(0,safeInt(h)-safeInt(v))
-      local lwDmg=baseLwDmg+sfStat(h,"silencer_8")+intDiff*(baseIntMult+sfStat(h,"silencer_9"))
-      hit(h,v,lwDmg*mult,w.a)
+   if not enemy(u) then deadWords[#deadWords+1]={u=u,w=w}
+   elseif t>=w.at then dueWords[#dueWords+1]={u=u,w=w} end
+  end
+  for _,item in ipairs(deadWords) do
+   R.X.cut(item.w.fx) self.words[item.u]=nil
+  end
+  for _,item in ipairs(dueWords) do
+   local u,w=item.u,item.w
+   if self.words[u]==w then
+    if not enemy(u) then
+     R.X.cut(w.fx) self.words[u]=nil
+    else
+     R.X.cut(w.fx) R.X.pop("wordhit",nil,nil,u) u:EmitSound("Hero_Silencer.LastWord.Damage")
+     self.words[u]=nil
+     for _,v in ipairs(near(h,u:GetAbsOrigin(),390+sfStat(h,"silencer_10"))) do
+      if self:has(S,3) then
+       if enemy(v) and not w.seen[v] then self:record(3) end
+       if not self.words[v] then self:word(v,w.a,w.seen,w.chainId,w.hitCounts) end
+      end
+      w.hitCounts[v]=(w.hitCounts[v] or 0)+1
+      local mult=G.lastWordChainScale(w.hitCounts[v])
+      if mult>0 then
+       local lwLvl=math.max(1,math.min(4,(w.a and w.a.GetLevel and w.a:GetLevel()) or 1))
+       local baseLwDmg=(w.a and w.a.GetSpecialValueFor and tonumber(w.a:GetSpecialValueFor("damage"))) or 0
+       if baseLwDmg<=0 then baseLwDmg=({120,160,200,240})[lwLvl] end
+       local baseIntMult=(w.a and w.a.GetSpecialValueFor and tonumber(w.a:GetSpecialValueFor("int_multiplier"))) or 0
+       if baseIntMult<=0 then baseIntMult=({1,1.5,2,2.5})[lwLvl] end
+       local intDiff=math.max(0,safeInt(h)-safeInt(v))
+       local lwDmg=baseLwDmg+sfStat(h,"silencer_8")+intDiff*(baseIntMult+sfStat(h,"silencer_9"))
+       hit(h,v,lwDmg*mult,w.a)
+      end
      end
     end
    end

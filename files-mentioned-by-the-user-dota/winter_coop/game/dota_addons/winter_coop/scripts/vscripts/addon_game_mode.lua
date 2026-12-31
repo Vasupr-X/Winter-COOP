@@ -747,6 +747,23 @@ function Activate()
      end
     end
     if not ft or (ft.damage or 0)<=0 then return true end
+    -- Phoenix Supernova Egg trial: block friendly/non-attack damage and clamp enemy attacks to 1 hit-pip.
+    if vIdx and EntIndexToHScript then
+     local eggVic=EntIndexToHScript(vIdx)
+     if eggVic and (not eggVic.IsNull or not eggVic:IsNull()) and eggVic.GetUnitName and eggVic:GetUnitName()=="npc_winter_phoenix_egg" then
+      local eggAtk=ft.entindex_attacker_const and EntIndexToHScript(ft.entindex_attacker_const) or nil
+      if not eggAtk or (eggAtk.IsNull and eggAtk:IsNull()) or (eggAtk.GetTeamNumber and eggAtk:GetTeamNumber()==good) then
+       ft.damage=0
+       return false
+      end
+      if ft.entindex_inflictor_const and ft.entindex_inflictor_const>0 then
+       ft.damage=0
+       return false
+      end
+      ft.damage=1
+      return true
+     end
+    end
     -- Pass 1.5 Personal Snowflake flat/interval damage bonuses (before Io Empathy split; skip Brewmaster stagger & reflection).
     local dmgFlags=tonumber(ft.damage_flags or 0) or 0
     local reflFlag=rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 16
