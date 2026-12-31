@@ -134,7 +134,7 @@ function P.tick(m,e,h,on)
  if rampMult<=0 then rampMult=1 end
  local effSeconds=C.seconds/rampMult
  local effGain=C.gain*rampMult
- local forced=h:HasModifier("modifier_wc_flight") or h:HasModifier("modifier_knockback") or h:IsStunned() or h:IsRooted() or h:IsCurrentlyHorizontalMotionControlled() or h:IsCurrentlyVerticalMotionControlled() or h:PassivesDisabled()
+ local forced=h:HasModifier("modifier_wc_flight") or h:HasModifier("modifier_knockback") or h:IsStunned() or h:IsRooted() or (h.IsHexed and h:IsHexed()) or h:IsCurrentlyHorizontalMotionControlled() or h:IsCurrentlyVerticalMotionControlled() or h:PassivesDisabled()
  local moved=distance>.5 and distance<=cap*elapsed+24 and elapsed<=.25
  if forced or not b.samplePos or distance>.5 or elapsed>.15 then
   b.sampleAt=t b.samplePos=Vector(p.x,p.y,p.z)

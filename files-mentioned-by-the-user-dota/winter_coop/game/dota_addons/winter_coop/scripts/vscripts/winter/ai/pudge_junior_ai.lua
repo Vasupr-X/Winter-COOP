@@ -873,6 +873,9 @@ function PJ.createAI(opts)
    {
     id="cast_dismember",label="Применение Dismember",minCommit=1.2,interruptThreshold=0.50,cooldown=1.0,
     evaluate=function(ctx,st)
+     if ctx.son and ctx.son.IsChanneling and ctx.son:IsChanneling() then
+      return 1.25,{target=st and st.payload and st.payload.target or ctx.nearestEnemy},"hold_dismember_channel"
+     end
      if (ctx.hpPct or 100)<(cfg.retreatHpPct or 28) then return 0 end
      local ready=isAbilityReady(ctx.son,"pudge_dismember")
      if not ready then return 0 end

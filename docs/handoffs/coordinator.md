@@ -130,6 +130,14 @@
      - В `ogre_duo.lua`: исправлен `ipairs` по строковой карте `ctx.bruteBoss.patterns` → прямое масштабирование `ctx.bruteBoss.patterns.smash.cooldown = 2.8 * speedScale`.
      - В `check_all_encounters.lua`: добавлен поведенческий L2-тест `-- 13. Walrus` (`onStart` + `mockArena.queue`, `X.ordinary`, `pickNextLanding`, `startJump -> cancelJump -> cleanup`).
      - **Итог ревью:** **`APPROVE_WITH_MINOR`**; `L1_STATIC=PASS (11/0/1)`, `L2_MOCK_LUA=PASS (99/0/1)`.
+  5. **Волна 1 героев (Drow Ranger, Sven, Juggernaut, Pudge, Primal Beast) + Mirror Copies (`ae6bce0`, `980c2f9`, `c62b728` + текущий коммит):**
+     - **Drow Ranger (`second_drow.lua`, `modifier_wc_drow_slide.lua`):** защита от невидимых стаков поверх снеговика (`modifier_wc_bite_ice`), `IsServer()`/`X.valid` в DoT, исключение `npc_wc_gust_ice` из unstuck, `StartGesture(ACT_DOTA_CHANNEL_ABILITY_3)` и прерывание `IsSilenced()`/`IsHexed()` в G3, исключение Break/invuln/attack-immune в G4.
+     - **Mirror Copies (`mirror_copies.lua`, `addon_game_mode.lua`):** `isComplete` с проверкой `pendingSpawns`, `FIND_UNITS_EVERYWHERE` + `MAGIC_IMMUNE`/`OUT_OF_WORLD` в `collectMirrorSummons`, `copy.wcUntameable = true`, маршрутизация 1-retry финала в `addon_game_mode.lua` независимо от ранних вайпов кампании.
+     - **Sven (`pack_sven.lua`):** Break-проверка в G2, `isMotionControlled(h)` в Warcry G3, `Trace.particleDestroy(slash)`.
+     - **Juggernaut (`swordsman.lua`):** восстановление `o:SetActivated(true)` при выключении G2, защита `ward()` от `m.reply` и невалидной цели.
+     - **Primal Beast (`momentum.lua`, `pack_beast.lua`):** `IsHexed()` в Onslaught, `PassivesDisabled()` и `X.live(h)` в `P.slam`.
+     - **Pudge (`second_pudge.lua`, `pudge_junior_ai.lua`):** `hold_dismember_channel` в `pudge_junior_ai.lua` (устранено самопрерывание Dismember через 0.22с), `PassivesDisabled()` в `syncInnateStr`.
+     - **Проверки:** `L1_STATIC=PASS (11/0/1)`, `L2_MOCK_LUA=PASS (99/0/1)`.
 - **Следующая очередь R8 (точка продолжения):**
   1. Оставшиеся находки `Ogre Duo` (`d767b4b4...`): реальное ускорение scripted `smash` при ярости (`+60 AS`), проверка stun/freeze на windup и `ice_projectile` в `dev.lua`/TestTools + `L3` проверка VFX.
   2. Вертикальный срез **Моржогров** (`04_ENCOUNTERS/07_walrus.md`, замена `meepo` в активной девятке с сохранением модулей Meepo как отложенных).
