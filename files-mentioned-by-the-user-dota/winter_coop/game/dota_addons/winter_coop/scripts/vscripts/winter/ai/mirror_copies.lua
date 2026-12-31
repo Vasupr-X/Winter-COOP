@@ -946,10 +946,13 @@ local function collectMirrorSummons(st, mgr, now, forceScan)
  end
  if FindUnitsInRadius and DOTA_TEAM_BADGUYS then
   local center = (mgr and mgr.arena and mgr.arena.center) or (Vector and Vector(0, 0, 0)) or { x = 0, y = 0, z = 0 }
-  local scanRadius = ((ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or 1720) + 400
+  local scanRadius = FIND_UNITS_EVERYWHERE or (math.ceil(((ArenaCfg and ArenaCfg.courtHalf and ArenaCfg.courtHalf()) or 1920) * 1.6) + 400)
   local targetTypes = (DOTA_UNIT_TARGET_HERO and DOTA_UNIT_TARGET_BASIC)
    and (DOTA_UNIT_TARGET_HERO + DOTA_UNIT_TARGET_BASIC + (DOTA_UNIT_TARGET_OTHER or 0))
    or (DOTA_UNIT_TARGET_ALL or 31)
+  local targetFlags = (DOTA_UNIT_TARGET_FLAG_INVULNERABLE or 0)
+   + (DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES or 0)
+   + (DOTA_UNIT_TARGET_FLAG_OUT_OF_WORLD or 0)
   local okU, units = pcall(
    FindUnitsInRadius,
    DOTA_TEAM_BADGUYS,
@@ -958,7 +961,7 @@ local function collectMirrorSummons(st, mgr, now, forceScan)
    scanRadius,
    DOTA_UNIT_TARGET_TEAM_FRIENDLY or 1,
    targetTypes,
-   DOTA_UNIT_TARGET_FLAG_INVULNERABLE or 0,
+   targetFlags,
    FIND_ANY_ORDER or 0,
    false
   )
@@ -1423,6 +1426,7 @@ function Mirror.spawnCopyEntity(snapshot, pos)
  if not copy or copy:IsNull() then return nil end
  copy.winterFoe = true
  copy.boss = true
+ copy.wcUntameable = true
  copy.wc = "mirror_copy"
  copy.wcCategory = "boss"
  copy.wcDuo = true
@@ -2607,6 +2611,12 @@ function Mirror.init()
     Mirror._activeMgr = nil
    end
    encState.mirrorState = nil
+  end,
+  isComplete = function(mgr, encState)
+   local st = encState and encState.mirrorState
+   if not st or st.aborted then return false end
+   if st.pendingSpawns and #st.pendingSpawns > 0 then return false end
+   return mgr and mgr.bosses and mgr.bosses:allDead() == true
   end,
  })
 end

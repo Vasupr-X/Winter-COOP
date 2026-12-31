@@ -310,11 +310,13 @@ function D.tick(m)
   end
  end
  if m.on[4]==0 or not X.live(h) or n>=M.max or t<(m.nextMark or 0) then return end
+ if h.PassivesDisabled and h:PassivesDisabled() then return end
  local a=h:FindAbilityByName("drow_ranger_marksmanship")
  if not a or a:GetLevel()==0 then return end
  local pool={}
  for _,v in ipairs(X.all(h,h:GetAbsOrigin(),h:Script_GetAttackRange())) do
-  if isDrowFoe(v) and v~=h:GetAttackTarget() and not m.marks[v] then pool[#pool+1]=v end
+  local invuln=(v.IsInvulnerable and v:IsInvulnerable()) or (v.IsAttackImmune and v:IsAttackImmune())
+  if isDrowFoe(v) and not invuln and v~=h:GetAttackTarget() and not m.marks[v] then pool[#pool+1]=v end
  end
  if #pool>0 then
   local u=pool[RandomInt(1,#pool)]
@@ -381,8 +383,12 @@ function modifier_wc_bite_ice:OnCreated()
  end
 end
 function modifier_wc_bite_ice:OnIntervalThink()
- local tickDmg=self._tickDmg or computeFrostbiteTickDmg(self:GetCaster(),self:GetAbility())
- X.hurt(self:GetCaster(),self:GetAbility(),self:GetParent(),tickDmg)
+ if not IsServer() then return end
+ local caster=self:GetCaster()
+ local parent=self:GetParent()
+ if not X.valid(parent) or not X.valid(caster) then return end
+ local tickDmg=self._tickDmg or computeFrostbiteTickDmg(caster,self:GetAbility())
+ X.hurt(caster,self:GetAbility(),parent,tickDmg)
 end
 function modifier_wc_bite_ice:OnDestroy()
  if not IsServer() then return end
@@ -443,6 +449,7 @@ end
 
 function D.stack(m,u)
  if not m or not m:has("drow_ranger",1) or not X.live(u) or (u.IsMagicImmune and u:IsMagicImmune()) then return end
+ if u.HasModifier and u:HasModifier("modifier_wc_bite_ice") then return end
  local h=m.h
  local a=h and h.FindAbilityByName and h:FindAbilityByName("drow_ranger_frost_arrows") or nil
  local b=u:AddNewModifier(h,a,"modifier_wc_arrows",{duration=C.life})
@@ -1205,16 +1212,19 @@ function D.wall(m,a)
   local pad=60
   local searchRadius=math.sqrt((halfW+pad)^2+(wingLen+pad)^2)+20
   for _,u in ipairs(X.all(h,center,searchRadius,true)) do
-   local q=u:GetAbsOrigin()
-   local dVec=q-center
-   local along=dVec:Dot(dir)
-   local across=dVec:Dot(side)
-   local onCrossbar=math.abs(along)<pad and math.abs(across)<=(halfW+pad)
-   local inWingDepth=along>=-wingLen-pad and along<=pad
-   local onLeftWing=inWingDepth and math.abs(across+halfW)<pad
-   local onRightWing=inWingDepth and math.abs(across-halfW)<pad
-   if (onCrossbar or onLeftWing or onRightWing) and not BossImmunity.isBoss(u) and canSettleClearSpace(u,false) then
-    FindClearSpaceForUnit(u,q,true)
+   local isWallSeg=(u.HasModifier and u:HasModifier("modifier_wc_gust_ice")) or (u.GetUnitName and u:GetUnitName()=="npc_wc_gust_ice")
+   if not isWallSeg then
+    local q=u:GetAbsOrigin()
+    local dVec=q-center
+    local along=dVec:Dot(dir)
+    local across=dVec:Dot(side)
+    local onCrossbar=math.abs(along)<pad and math.abs(across)<=(halfW+pad)
+    local inWingDepth=along>=-wingLen-pad and along<=pad
+    local onLeftWing=inWingDepth and math.abs(across+halfW)<pad
+    local onRightWing=inWingDepth and math.abs(across-halfW)<pad
+    if (onCrossbar or onLeftWing or onRightWing) and not BossImmunity.isBoss(u) and canSettleClearSpace(u,false) then
+     FindClearSpaceForUnit(u,q,true)
+    end
    end
   end
  end,function()
