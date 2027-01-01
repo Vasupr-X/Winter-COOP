@@ -893,7 +893,10 @@ function wc_drow_slide_multishot:OnSpellStart()
  local rangeMult=readSpecial(native,"arrow_range_multiplier",readSpecial(self,"arrow_range_multiplier",1))
  local atkRange=(h.Script_GetAttackRange and h:Script_GetAttackRange()) or 625
  local arrowRange=rangeBase+atkRange*rangeMult+sfStat(h,"drow_ranger_8")
- local arrowDmgPct=readSpecial(native,"arrow_damage_pct",readSpecial(self,"arrow_damage_pct",MS_DMG_PCT_FALLBACK[lvl] or 80))+sfStat(h,"drow_ranger_7")
+ -- Native multishot already includes the special override. Use the raw
+ -- level for the scripted slide, which applies the bonus explicitly.
+ local rawPct=native and native.GetLevelSpecialValueNoOverride and native:GetLevelSpecialValueNoOverride("arrow_damage_pct",lvl-1)
+ local arrowDmgPct=(rawPct or readSpecial(native,"arrow_damage_pct",readSpecial(self,"arrow_damage_pct",MS_DMG_PCT_FALLBACK[lvl] or 80)))+sfStat(h,"drow_ranger_7")
  local slideSpeed=readSpecial(self,"slide_speed",C.slideBonusSpeed or 150)
  local firstWave=0.15
  local lastWave=math.max(firstWave,dur-0.25)

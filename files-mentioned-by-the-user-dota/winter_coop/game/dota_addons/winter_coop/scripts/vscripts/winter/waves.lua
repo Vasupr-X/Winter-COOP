@@ -70,10 +70,13 @@ local function ownsMine(rec,h)
 end
 
 local function mineRadius(h,a)
- local r=a and a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("radius")) or 0
+ local r
+ if a and a.GetLevelSpecialValueNoOverride and a.GetLevel then
+  r=a:GetLevelSpecialValueNoOverride("radius",math.max(0,a:GetLevel()-1))
+ elseif a and a.GetSpecialValueFor then
+  r=a:GetSpecialValueFor("radius")
+ end
  if not r or r<=0 then r=500 end
- -- G4 Pinball knockback radius hook (native mine explosion radius still awaits L3 OVERRIDE_ABILITY_SPECIAL;
- -- remove +sfStat if native override later feeds GetSpecialValueFor("radius") to avoid double-counting).
  return math.max(400,r+sfStat(h,"techies_12"))
 end
 

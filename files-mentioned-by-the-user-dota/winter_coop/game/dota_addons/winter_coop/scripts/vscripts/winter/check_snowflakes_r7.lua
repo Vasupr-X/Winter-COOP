@@ -300,6 +300,34 @@ local function runInner()
   assert(math.abs(clientMod:GetModifierDamageOutgoing_Percentage() - mod:GetModifierDamageOutgoing_Percentage()) < 1e-6)
   assert(math.abs(clientMod:GetModifierPercentageManacostStacking() - mod:GetModifierPercentageManacostStacking()) < 1e-6)
 
+  do
+   local function verify(field,delta,name,key,base,want)
+    local event={ability_special_level=2,ability_special_value=key,ability={
+     GetAbilityName=function() return name end,
+     GetLevelSpecialValueNoOverride=function(_,k,l) assert(k==key and l==2) return base end}}
+    mod:ApplyPayload({[field]=delta})
+    isServerFlag=false
+    clientMod:HandleCustomTransmitterData(mod:AddCustomTransmitterData())
+    for _,obj in ipairs({mod,clientMod}) do
+     assert(obj:GetModifierOverrideAbilitySpecial(event)==1,field)
+     assert(math.abs(obj:GetModifierOverrideAbilitySpecialValue(event)-want)<0.0001,field)
+    end
+    event.ability_special_value="unrelated"
+    assert(clientMod:GetModifierOverrideAbilitySpecial(event)==0)
+    event.ability_special_value=key
+    isServerFlag=true
+    mod:ApplyPayload(txData)
+    clientMod:HandleCustomTransmitterData(mod:AddCustomTransmitterData())
+    assert(clientMod:GetModifierOverrideAbilitySpecial(event)==0)
+   end
+   verify("sven_7",50,"sven_great_cleave","cleave_distance",600,650)
+   verify("templar_assassin_6",1.5,"templar_assassin_meld","bonus_armor",-4,-5.5)
+   verify("wisp_13",15,"wisp_equilibrium","heal_amplification",20,23)
+   verify("techies_13",-4,"techies_land_mines","AbilityChargeRestoreTime",3,0)
+   verify("drow_ranger_7",15,"drow_ranger_multishot","arrow_damage_pct",80,95)
+   verify("juggernaut_8",10,"juggernaut_blade_dance","blade_dance_crit_mult",180,190)
+  end
+
   -- resetPlayer cleanly removes modifier and clears stash/items
   Snowflakes.addToStash(0, { kind = "passive_amp", rarity = "common" })
   Snowflakes.resetPlayer(0)

@@ -23,7 +23,53 @@ local FIELDS = {
  "flakeCount",
 }
 
+-- Only values not already added by gift handlers. Use raw values to avoid recursion.
+local specials = {
+ sven_great_cleave = {cleave_distance="sven_7", cleave_ending_width="sven_8"},
+ juggernaut_blade_dance = {blade_dance_crit_chance="juggernaut_7", blade_dance_crit_mult="juggernaut_8"},
+ templar_assassin_refraction = {bonus_damage="templar_assassin_1", instances="templar_assassin_2"},
+ templar_assassin_meld = {bonus_armor="templar_assassin_6"},
+ templar_assassin_psionic_trap = {movement_speed_min="templar_assassin_12", movement_speed_max="templar_assassin_12"},
+ templar_assassin_inner_peace = {max_hp_regen="templar_assassin_14", max_mana_regen="templar_assassin_14"},
+ techies_land_mines = {radius="techies_12", AbilityChargeRestoreTime="techies_13"},
+ drow_ranger_multishot = {arrow_damage_pct="drow_ranger_7"},
+ drow_ranger_marksmanship = {chance="drow_ranger_10"},
+ drow_ranger_trueshot = {trueshot_agi_bonus="drow_ranger_13"},
+ wisp_relocate = {cast_delay="wisp_12"},
+ wisp_equilibrium = {damage_amplification="wisp_13", heal_amplification="wisp_13"},
+}
+local relative = {templar_assassin_14=true, drow_ranger_13=true, wisp_13=true}
+local seen = {}
+for _,keys in pairs(specials) do
+ for _,field in pairs(keys) do
+  if not seen[field] then FIELDS[#FIELDS+1]=field seen[field]=true end
+ end
+end
+
+local function lookup(self,e)
+ local a=e and e.ability
+ if not a or (a.IsNull and a:IsNull()) or not a.GetAbilityName or not a.GetLevelSpecialValueNoOverride then return end
+ local keys=specials[a:GetAbilityName()]
+ local field=keys and keys[e.ability_special_value]
+ if field and (self[field] or 0)~=0 then return field end
+end
+
 modifier_wc_snowflakes = class({})
+
+function modifier_wc_snowflakes:GetModifierOverrideAbilitySpecial(e)
+ return lookup(self,e) and 1 or 0
+end
+
+function modifier_wc_snowflakes:GetModifierOverrideAbilitySpecialValue(e)
+ local field=lookup(self,e)
+ if not field then return 0 end
+ local base=e.ability:GetLevelSpecialValueNoOverride(e.ability_special_value,e.ability_special_level or 0) or 0
+ local delta=self[field]
+ if relative[field] then return base*(1+delta/100) end
+ if field=="templar_assassin_6" then return base-delta end
+ if field=="wisp_12" or field=="techies_13" then return math.max(0,base+delta) end
+ return base+delta
+end
 
 function modifier_wc_snowflakes:IsHidden() return false end
 function modifier_wc_snowflakes:IsDebuff() return false end
@@ -82,6 +128,8 @@ end
 
 function modifier_wc_snowflakes:DeclareFunctions()
  return {
+  MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL,
+  MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE,
   MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS,
   MODIFIER_PROPERTY_HEALTH_BONUS,
   MODIFIER_PROPERTY_MANA_BONUS,

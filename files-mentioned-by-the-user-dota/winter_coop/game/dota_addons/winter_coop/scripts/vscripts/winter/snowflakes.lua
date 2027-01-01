@@ -1170,6 +1170,7 @@ function Snowflakes.computeModifierPayload(pid, hero)
  end
  for k, v in pairs(agg.stats) do
   local field = STAT_TO_MOD_FIELD[k]
+  if not field and Data.PERSONAL_BY_ID["sf_"..k] then payload[k]=tonumber(v) or 0 end
   if field then
    payload[field] = payload[field] + (tonumber(v) or 0)
   end
