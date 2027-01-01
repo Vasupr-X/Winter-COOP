@@ -651,10 +651,65 @@ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
   stepTimers(now + 0.01)
   assert(hv:HasModifier("modifier_wc_ledger"), "Time Zone must attach modifier_wc_ledger to ally inside zone")
 
+  do
+   local src=makeUnit("enemy",makeVec(0,0,0),{team=3})
+   local dead=makeUnit("other",makeVec(0,0,0),{team=3})
+   local function effect(caster,name,left)
+    local b=hv:AddNewModifier(caster,nil,name,{duration=left})
+    function b:IsDebuff() return true end
+    function b:GetDuration() return 5 end
+    b:SetStackCount(3)
+    return b
+   end
+   local z=hv._mods.modifier_wc_ledger
+   hv:SetHealth(900)
+   local hit={attacker=src,damage=120,record=55}
+   assert(z:GetModifierIncomingDamageConstant(hit)==-120)
+   z:GetModifierIncomingDamageConstant(hit)
+   z:GetModifierIncomingDamageConstant({attacker=dead,damage=600})
+   assert(hv:GetHealth()==900 and z.debt==720)
+   hv:Heal(200)
+   local stun=effect(src,"modifier_stunned",4.99)
+   z:OnModifierAdded({added_buff=stun})
+   z:OnModifierAdded({added_buff=stun})
+   z:OnModifierAdded({added_buff=effect(dead,"modifier_silence",4)})
+   dead._alive=false
+   z:OnDeath({unit=dead})
+   dead._alive=true
+   assert(z.debt==120 and #z.pending==1 and not hv:HasModifier("modifier_stunned"))
+   local home=hv:GetAbsOrigin()
+   hv:SetAbsOrigin(makeVec(8000,0,0))
+   stepTimers(now+0.05)
+   assert(hv:GetHealth()==880 and not hv:HasModifier("modifier_silence"))
+   local restored=hv._mods.modifier_stunned
+   assert(restored:GetRemainingTime()==5 and restored:GetStackCount()==3)
+   z:OnDestroy()
+   assert(hv:GetHealth()==880)
+   restored._duration=1.75
+   function restored:IsDebuff() return true end
+   function restored:GetDuration() return 5 end
+   hv:SetAbsOrigin(home)
+   stepTimers(now+0.05)
+   local again=hv._mods.modifier_wc_ledger
+   assert(again and again~=z and #again.pending==1 and again.pending[1].life==1.75)
+   assert(again.debt==0 and not hv:HasModifier("modifier_stunned"))
+  end
+
   -- Verify toggling G1 off in V.tick clears copies without killing active Time Zone
   V.tick(mv, nil, hv, { 0, 0, 1, 0 })
   assert(#mv.past == 0 and copy:IsNull(), "Toggling G1 off must remove active Void copies")
   assert(countActiveFx() == 1 and hv:HasModifier("modifier_wc_ledger"), "Toggling G1 off must NOT destroy active G3 Time Zone")
+
+  do
+   local other={zones={},past={},h=hv}
+   local shared=hv._mods.modifier_wc_ledger
+   spells.zone._cast(other,nil,nil,hv,nil,makeVec(0,0,0))
+   stepTimers(now+0.05)
+   assert(hv._mods.modifier_wc_ledger==shared)
+   shared:GetModifierIncomingDamageConstant({attacker=hv,damage=20})
+   V.cleanup(other)
+   assert(hv._mods.modifier_wc_ledger==shared and hv:GetHealth()==880)
+  end
 
   -- Re-spawn a copy and cast another Time Walk, then run full V.cleanup(mv)
   mv.on = { 1, 0, 1, 0 }
@@ -669,6 +724,7 @@ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
   V.cleanup(mv)
   assert(#mv.past == 0 and copy2:IsNull(), "V.cleanup must remove all active copies")
   assert(countActiveFx() == 0, "V.cleanup must immediately cut ALL active walk/zone FX (0 leaks)")
+  assert(hv:GetHealth()==860 and hv._mods.modifier_stunned:GetRemainingTime()==1.75,"Last zone closure settles once with frozen remainder")
   assert(not hv:HasModifier("modifier_wc_ledger"), "V.cleanup must destroy active Time Zone ledger modifiers")
   assert(not hv:HasModifier("modifier_wc_backtrack"), "V.cleanup must remove backtrack on hero switch/match end")
   assert(mv.nextPast == nil, "V.cleanup must reset transient nextPast state")

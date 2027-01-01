@@ -197,42 +197,99 @@ R.skill("dilate","faceless_void_time_dilation",function(m,a,o,h)
   end
  end
 end)
-local zones=R.mod("ledger",{MODIFIER_PROPERTY_MIN_HEALTH,MODIFIER_EVENT_ON_TAKEDAMAGE,MODIFIER_EVENT_ON_HEALTH_GAINED})
-function zones:GetMinHealth() return 1 end
-function zones:OnCreated() if IsServer() then self.base=self:GetParent():GetHealth() self.losses={} self.pending={} end end
-function zones:OnHealthGained(e)
- if IsServer() and e.unit==self:GetParent() then self.base=self.base+(e.gain or 0) end
+local zones=R.mod("ledger",{MODIFIER_PROPERTY_INCOMING_DAMAGE_CONSTANT,MODIFIER_EVENT_ON_DEATH,MODIFIER_EVENT_ON_MODIFIER_ADDED})
+local function pauseEffect(self,b,new)
+ if self.settled or not X.valid(b) or b==self or not b:IsDebuff() or self.seen[b] then return end
+ local src=b:GetCaster()
+ if src and not X.live(src) then b:Destroy() return end
+ local life=(new and b.GetDuration and b:GetDuration()) or b:GetRemainingTime()
+ if life==0 then return end
+ self.seen[b]=true
+ table.insert(self.pending,{u=src,a=b:GetAbility(),name=b:GetName(),life=life,n=b:GetStackCount()})
+ b:Destroy()
 end
-function zones:OnTakeDamage(e)
- if not IsServer() or e.unit~=self:GetParent() then return end
- local u=e.attacker
- if X.valid(u) and u:GetTeamNumber()~=e.unit:GetTeamNumber() then self.losses[u]=(self.losses[u] or 0)+e.damage
- else self.base=self.base-e.damage end
- X.log("ZONE_DAMAGE",u,e.unit,e.damage,e.unit:GetHealth())
+function zones:OnCreated()
+ if not IsServer() then return end
+ self.losses={} self.pending={} self.seen=setmetatable({},{__mode="k"}) self.records={}
+ self.debt=0
+ for _,b in ipairs(self:GetParent():FindAllModifiers()) do pauseEffect(self,b,false) end
+end
+function zones:OnModifierAdded(e)
+ if not IsServer() or not self.seen or not e then return end
+ local b=e.added_buff
+ if X.valid(b) and b:GetParent()==self:GetParent() then pauseEffect(self,b,true) end
+end
+local function updateDebt(self)
+ if self.SetStackCount then self:SetStackCount(math.ceil(self.debt)) end
+end
+function zones:GetModifierIncomingDamageConstant(e)
+ if not IsServer() or not e or self.settled or not self.losses or not e.damage or e.damage<=0 then return 0 end
+ if e.target and e.target~=self:GetParent() then return 0 end
+ local src=e.attacker or self
+ if e.record and e.record>0 then
+  if self.records[e.record] then return -e.damage end
+  self.records[e.record]=true
+ end
+ self.losses[src]=(self.losses[src] or 0)+e.damage
+ self.debt=self.debt+e.damage
+ updateDebt(self)
+ return -e.damage
+end
+function zones:OnDeath(e)
+ if not IsServer() or self.settled or not self.losses or not e or not e.unit then return end
+ local u=e.unit
+ self.debt=math.max(0,self.debt-(self.losses[u] or 0))
+ self.losses[u]=nil
+ for i=#self.pending,1,-1 do
+  if self.pending[i].u==u then table.remove(self.pending,i) end
+ end
+ updateDebt(self)
 end
 function zones:OnDestroy()
- if not IsServer() then return end
+ if not IsServer() or self.settled or not self.losses then return end
+ self.settled=true
  local h=self:GetParent()
  if not X.live(h) then return end
- local hp=self.base
- for u,n in pairs(self.losses) do if X.live(u) then hp=hp-n end end
- X.log("ZONE_RESOLVE",h,nil,hp)
- if hp<=0 then h:Kill(self:GetAbility(),nil) return end
- h:SetHealth(math.min(h:GetMaxHealth(),math.ceil(hp)))
- for _,b in pairs(self.pending) do
-  if X.live(b.u) then
-   local mod=h:AddNewModifier(b.u,X.valid(b.a) and b.a or nil,b.name,{duration=b.life})
-   if mod then mod:SetStackCount(b.n) end
+ -- Incoming constant absorbs post-mitigation damage. Do not send it through armor twice.
+ local total,killer=0,nil
+ for src,n in pairs(self.losses) do
+  if src==self or X.live(src) then
+   total=total+n
+   if src~=self then killer=src end
   end
  end
+ local hp=h:GetHealth()-total
+ X.log("ZONE_RESOLVE",h,nil,hp)
+ if hp<=0 then h:Kill(self:GetAbility(),killer) return end
+ if total>0 then h:SetHealth(math.ceil(hp)) end
+ for _,b in ipairs(self.pending) do
+  if not b.u or X.live(b.u) then
+   local ok,mod=pcall(h.AddNewModifier,h,b.u or h,X.valid(b.a) and b.a or nil,b.name,{duration=b.life})
+   if ok and X.valid(mod) then
+    if mod.SetDuration and b.life>0 then mod:SetDuration(b.life,true) end
+    mod:SetStackCount(b.n)
+   else
+    print("[WC] Time Zone could not restore",b.name)
+   end
+  end
+ end
+end
+-- All overlapping zones share one stay. Only the last exit settles it.
+local function leave(z,v,b)
+ z.inside[v]=nil
+ if not X.valid(b) then return end
+ if b.members then
+  b.members[z]=nil
+  if next(b.members) then return end
+ end
+ b:Destroy()
 end
 local function closeZone(m,z)
  if not z or z.closed then return end
  z.closed=true z.active=false
  if z.fx then local fx=z.fx z.fx=nil X.cut(fx) end
  for v,b in pairs(z.inside or {}) do
-  if X.valid(b) then b:Destroy() end
-  z.inside[v]=nil
+  leave(z,v,b)
  end
  if m and m.zones then m.zones[z]=nil end
 end
@@ -248,20 +305,25 @@ local zoneAb=R.skill("zone","faceless_void_chronosphere",function(m,a,o,h,u,p)
  X.timer(h,0,function()
   if not z.active or X.now()>=endAt then return end
   R.allies(h,p,zoneRad,function(v)
-   if not X.valid(inside[v]) then inside[v]=R.buff(h,v,"ledger",endAt-X.now()+.1,a) end
+   if not X.valid(inside[v]) then
+    local b=v:FindModifierByName("modifier_wc_ledger")
+    if not X.valid(b) then b=R.buff(h,v,"ledger",endAt-X.now()+.1,a) end
+    if X.valid(b) then
+     b.members=b.members or {}
+     b.members[z]=true
+     inside[v]=b
+     if b.SetDuration and b:GetRemainingTime()<endAt-X.now()+.1 then
+      b:SetDuration(endAt-X.now()+.1,true)
+     end
+    end
+   end
   end)
   for v,b in pairs(inside) do
    if not X.live(v) or not X.valid(b) or (v:GetAbsOrigin()-p):Length2D()>zoneRad then
-    if X.valid(b) then b:Destroy() end inside[v]=nil
+    leave(z,v,b)
    else
-    for _,mod in ipairs(v:FindAllModifiers()) do
-     local src=mod:GetCaster()
-     local mname=mod:GetName()
-     if mod:IsDebuff() and X.live(src) and src.winterFoe and mod:GetRemainingTime()>0 and not mname:find("motion") and not mname:find("^modifier_wc_") and not mname:find("aura") and not (mod.IsAura and mod:IsAura()) then
-      b.pending[mod:GetName()..src:entindex()]={u=src,a=mod:GetAbility(),name=mod:GetName(),life=mod:GetRemainingTime(),n=mod:GetStackCount()}
-      mod:Destroy()
-     end
-    end
+    -- Fallback for engine debuffs without an OnModifierAdded notification.
+    for _,mod in ipairs(v:FindAllModifiers()) do pauseEffect(b,mod,true) end
    end
   end
   return .03
