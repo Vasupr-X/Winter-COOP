@@ -779,6 +779,18 @@ local function testTemplarAssassin(env)
     taMod.tick(m, {}, ta, m.on)
     assert(m.rays == nil, "Disabling G4 must clear m.rays cleanly")
 
+    do
+        assert(ta:HasModifier("modifier_wc_ta_prism_limit"))
+        local limit=modifier_wc_ta_prism_limit
+        local e={ability=ta:AddAbility("templar_assassin_psionic_trap"),ability_special_value="max_traps"}
+        assert(limit:GetModifierOverrideAbilitySpecialValue(e)==5)
+        e.ability_special_value="trap_bonus_damage"
+        assert(limit:GetModifierOverrideAbilitySpecial(e)==0)
+        m.on[3]=0
+        taMod.tick(m,{},ta,m.on)
+        assert(not ta:HasModifier("modifier_wc_ta_prism_limit"))
+        m.on[3]=1
+    end
     -- (c3) Edge cases: dead trap pruning + coincident traps (no NaN / zero-len crash) + 40-trap cap (no infinite loop)
     for _, old in ipairs({ trapBehind, t1, t2, t3, e1, e2, e3 }) do old:RemoveSelf() end
     R.traps = {}

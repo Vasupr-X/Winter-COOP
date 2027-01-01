@@ -868,10 +868,6 @@ function Activate()
         if iv<=0 then iv=0.2 end
         ft.damage=ft.damage+b*iv
        end
-      elseif infName=="templar_assassin_psionic_trap" then
-       local src=(inf.GetCaster and inf:GetCaster()) or atk
-       local b=sfStat(src,"templar_assassin_11")
-       if b>0 then ft.damage=ft.damage+b end
       elseif infName=="templar_assassin_meld" then
        local b=sfStat(atk,"templar_assassin_5")
        if b>0 then ft.damage=ft.damage+b end

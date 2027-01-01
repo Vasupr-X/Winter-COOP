@@ -41,7 +41,7 @@ local specials = {
  oracle_false_promise = {duration="templar_assassin_4"},
  templar_assassin_refraction = {shield_per_instance="templar_assassin_4", bonus_damage="templar_assassin_1", instances="templar_assassin_2"},
  templar_assassin_meld = {bonus_armor="templar_assassin_6"},
- templar_assassin_psionic_trap = {movement_speed_min="templar_assassin_12", movement_speed_max="templar_assassin_12"},
+ templar_assassin_psionic_trap = {trap_bonus_damage="templar_assassin_11", movement_speed_min="templar_assassin_12", movement_speed_max="templar_assassin_12"},
  templar_assassin_inner_peace = {max_hp_regen="templar_assassin_14", max_mana_regen="templar_assassin_14"},
  techies_land_mines = {radius="techies_12", AbilityChargeRestoreTime="techies_13"},
  drow_ranger_multishot = {arrow_damage_pct="drow_ranger_7"},

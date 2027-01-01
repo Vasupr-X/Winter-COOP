@@ -28,6 +28,18 @@ local taRange=R.mod("ta_range",{MODIFIER_PROPERTY_ATTACK_RANGE_BONUS})
 function taRange:IsHidden() return true end
 function taRange:GetTexture() return "templar_assassin_psi_blades" end
 function taRange:GetModifierAttackRangeBonus() return self:GetStackCount() end
+-- Let the native placement queue retire old traps. Do not detonate
+-- or destroy a trap from the relay code.
+local prism=R.mod("ta_prism_limit",{MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL,MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE})
+function prism:IsHidden() return true end
+function prism:GetModifierOverrideAbilitySpecial(e)
+ local a=e and e.ability
+ if X.valid(a) and a.GetAbilityName and a:GetAbilityName()=="templar_assassin_psionic_trap" and e.ability_special_value=="max_traps" then return 1 end
+ return 0
+end
+function prism:GetModifierOverrideAbilitySpecialValue(e)
+ return self:GetModifierOverrideAbilitySpecial(e)==1 and 5 or 0
+end
 local A,L={},{}
 R.modules.templar_assassin=A R.modules.lycan=L R.traps={}
 local shields={"dark_seer_ion_shell","arc_warden_magnetic_field","void_spirit_resonant_pulse","abaddon_aphotic_shield","ember_spirit_flame_guard","ogre_magi_smash","lich_frost_shield","omniknight_guardian_angel","templar_assassin_refraction","oracle_false_promise"}
@@ -123,6 +135,13 @@ function A.tick(m,e,h,on)
   rays.clearAll(m)
  end
  if X.live(h) then
+  if on[3]==1 and not h.wcGone then
+   if not h:HasModifier("modifier_wc_ta_prism_limit") then
+    R.buff(h,h,"ta_prism_limit",-1,h:FindAbilityByName("templar_assassin_psionic_trap"))
+   end
+  elseif h:HasModifier("modifier_wc_ta_prism_limit") then
+   h:RemoveModifierByName("modifier_wc_ta_prism_limit")
+  end
   local psi=h.FindAbilityByName and h:FindAbilityByName("templar_assassin_psi_blades")
   local disabled=h.PassivesDisabled and h:PassivesDisabled()
   local bonus=(psi and psi:GetLevel()>0 and not disabled) and math.max(0,math.floor(sfStat(h,"templar_assassin_8")+0.5)) or 0
@@ -140,7 +159,10 @@ function A.cleanup(m)
   m.images=nil
  end
  rays.clearAll(m)
- if X.valid(m.h) and m.h.RemoveModifierByName then m.h:RemoveModifierByName("modifier_wc_ta_range") end
+ if X.valid(m.h) and m.h.RemoveModifierByName then
+  m.h:RemoveModifierByName("modifier_wc_ta_range")
+  m.h:RemoveModifierByName("modifier_wc_ta_prism_limit")
+ end
 end
 function A.land(m,e,h,on)
  local u,v=e.attacker,e.target
