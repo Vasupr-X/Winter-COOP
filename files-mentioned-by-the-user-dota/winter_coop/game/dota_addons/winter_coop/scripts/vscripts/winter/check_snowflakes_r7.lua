@@ -330,6 +330,12 @@ local function runInner()
     for _,pct in ipairs({5,10,15,20}) do verify("templar_assassin_4",pct,name,key,40,40*(1+pct/100)) end
    end
    verify("templar_assassin_4",20,"lich_frost_shield","damage_reduction",90,100)
+   verify("faceless_void_1",75,"faceless_void_time_walk","range",750,825)
+   verify("faceless_void_2",0.4,"faceless_void_time_walk","backtrack_duration",2,2.4)
+   verify("faceless_void_8",3,"faceless_void_time_lock","chance_pct",20,23)
+   verify("faceless_void_10",0.15,"faceless_void_time_lock","duration",0.5,0.65)
+   verify("faceless_void_10",0.15,"faceless_void_time_lock","duration_creep",0.5,0.65)
+   verify("faceless_void_11",50,"faceless_void_chronosphere","radius",500,550)
    verify("sven_7",50,"sven_great_cleave","cleave_distance",600,650)
    verify("templar_assassin_6",1.5,"templar_assassin_meld","bonus_armor",-4,-5.5)
    verify("wisp_13",15,"wisp_equilibrium","heal_amplification",20,23)

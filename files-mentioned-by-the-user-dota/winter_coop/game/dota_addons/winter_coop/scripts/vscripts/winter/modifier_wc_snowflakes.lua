@@ -25,6 +25,9 @@ local FIELDS = {
 
 -- Only values not already added by gift handlers. Use raw values to avoid recursion.
 local specials = {
+ faceless_void_time_walk = {range="faceless_void_1", backtrack_duration="faceless_void_2"},
+ faceless_void_time_lock = {chance_pct="faceless_void_8", duration="faceless_void_10", duration_creep="faceless_void_10"},
+ faceless_void_chronosphere = {radius="faceless_void_11"},
  sven_great_cleave = {cleave_distance="sven_7", cleave_ending_width="sven_8"},
  juggernaut_blade_dance = {blade_dance_crit_chance="juggernaut_7", blade_dance_crit_mult="juggernaut_8"},
  dark_seer_ion_shell = {damage_per_second="templar_assassin_4"},
