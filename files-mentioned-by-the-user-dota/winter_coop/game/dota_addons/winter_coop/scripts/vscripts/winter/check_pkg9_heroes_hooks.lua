@@ -452,7 +452,7 @@ local function runSuite()
   package.loaded["winter.second_pudge"] = { empty = noop, cleanup = noop }
   package.loaded["winter.second_lich"] = { finish = noop }
   package.loaded["winter.second_lycan"] = {
-   own = function() return true end,
+   own = require("winter.second_lycan").own,
    cleanup = noop,
    isAutoPounceEnabled = function() return false end,
    onAttackOrder = function(h, t) lycanAtkCalls[#lycanAtkCalls + 1] = { h = h, t = t } end,
