@@ -320,6 +320,16 @@ local function runInner()
     clientMod:HandleCustomTransmitterData(mod:AddCustomTransmitterData())
     assert(clientMod:GetModifierOverrideAbilitySpecial(event)==0)
    end
+   for name,key in pairs({
+    dark_seer_ion_shell="damage_per_second",arc_warden_magnetic_field="duration",
+    void_spirit_resonant_pulse="base_absorb_amount",abaddon_aphotic_shield="damage_absorb",
+    ember_spirit_flame_guard="absorb_amount",lich_frost_shield="damage_reduction",
+    omniknight_guardian_angel="duration",oracle_false_promise="duration",
+    ogre_magi_smash="damage_absorb_pct",templar_assassin_refraction="shield_per_instance"
+   }) do
+    for _,pct in ipairs({5,10,15,20}) do verify("templar_assassin_4",pct,name,key,40,40*(1+pct/100)) end
+   end
+   verify("templar_assassin_4",20,"lich_frost_shield","damage_reduction",90,100)
    verify("sven_7",50,"sven_great_cleave","cleave_distance",600,650)
    verify("templar_assassin_6",1.5,"templar_assassin_meld","bonus_armor",-4,-5.5)
    verify("wisp_13",15,"wisp_equilibrium","heal_amplification",20,23)

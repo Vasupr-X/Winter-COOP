@@ -30,7 +30,7 @@ function taRange:GetTexture() return "templar_assassin_psi_blades" end
 function taRange:GetModifierAttackRangeBonus() return self:GetStackCount() end
 local A,L={},{}
 R.modules.templar_assassin=A R.modules.lycan=L R.traps={}
-local shields={"dark_seer_ion_shell","arc_warden_magnetic_field","void_spirit_resonant_pulse","abaddon_aphotic_shield","ember_spirit_flame_guard","ogre_magi_smash","lich_frost_shield","omniknight_guardian_angel","oracle_false_promise"}
+local shields={"dark_seer_ion_shell","arc_warden_magnetic_field","void_spirit_resonant_pulse","abaddon_aphotic_shield","ember_spirit_flame_guard","ogre_magi_smash","lich_frost_shield","omniknight_guardian_angel","templar_assassin_refraction","oracle_false_promise"}
 function R.precache(ctx)
  PrecacheUnitByNameSync("npc_wc_gust_ice",ctx)
  PrecacheUnitByNameSync("npc_dota_lycan_spirit_wolf",ctx)
@@ -42,14 +42,17 @@ function R.precache(ctx)
  end
 end
 local function shield(h)
+ local k=shields[RollPercentage(C.rare) and #shields or RandomInt(1,#shields-1)]
+ -- Native Refraction is already active. Never cast it twice.
+ if k=="templar_assassin_refraction" then X.log("SHIELD",h,h,k) return end
  h:RemoveModifierByName("modifier_templar_assassin_refraction_absorb")
  h:RemoveModifierByName("modifier_templar_assassin_refraction")
- local k=shields[RollPercentage(C.rare) and #shields or RandomInt(1,#shields-1)]
  local a=h:FindAbilityByName(k) or h:AddAbility(k)
  if not a then print("[WC] shield unavailable "..k) return end
  a:SetHidden(true) a:SetLevel(math.max(1,a:GetMaxLevel()))
  h:SetCursorPosition(h:GetAbsOrigin()) h:SetCursorCastTarget(h)
- pcall(function() a:OnSpellStart() end)
+ local ok,err=pcall(function() a:OnSpellStart() end)
+ if not ok then print("[WC] shield failed",k,err) return end
  X.log("SHIELD",h,h,k)
 end
 R.mod("shadow",nil,{[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_COMMAND_RESTRICTED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_INVISIBLE]=true})

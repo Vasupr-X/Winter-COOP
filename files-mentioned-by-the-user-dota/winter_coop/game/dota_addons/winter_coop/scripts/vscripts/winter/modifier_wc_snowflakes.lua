@@ -27,7 +27,16 @@ local FIELDS = {
 local specials = {
  sven_great_cleave = {cleave_distance="sven_7", cleave_ending_width="sven_8"},
  juggernaut_blade_dance = {blade_dance_crit_chance="juggernaut_7", blade_dance_crit_mult="juggernaut_8"},
- templar_assassin_refraction = {bonus_damage="templar_assassin_1", instances="templar_assassin_2"},
+ dark_seer_ion_shell = {damage_per_second="templar_assassin_4"},
+ arc_warden_magnetic_field = {duration="templar_assassin_4"},
+ void_spirit_resonant_pulse = {base_absorb_amount="templar_assassin_4"},
+ abaddon_aphotic_shield = {damage_absorb="templar_assassin_4"},
+ ember_spirit_flame_guard = {absorb_amount="templar_assassin_4"},
+ ogre_magi_smash = {damage_absorb_pct="templar_assassin_4"},
+ lich_frost_shield = {damage_reduction="templar_assassin_4"},
+ omniknight_guardian_angel = {duration="templar_assassin_4"},
+ oracle_false_promise = {duration="templar_assassin_4"},
+ templar_assassin_refraction = {shield_per_instance="templar_assassin_4", bonus_damage="templar_assassin_1", instances="templar_assassin_2"},
  templar_assassin_meld = {bonus_armor="templar_assassin_6"},
  templar_assassin_psionic_trap = {movement_speed_min="templar_assassin_12", movement_speed_max="templar_assassin_12"},
  templar_assassin_inner_peace = {max_hp_regen="templar_assassin_14", max_mana_regen="templar_assassin_14"},
@@ -65,6 +74,12 @@ function modifier_wc_snowflakes:GetModifierOverrideAbilitySpecialValue(e)
  if not field then return 0 end
  local base=e.ability:GetLevelSpecialValueNoOverride(e.ability_special_value,e.ability_special_level or 0) or 0
  local delta=self[field]
+ if field=="templar_assassin_4" then
+  local value=base*(1+delta/100)
+  local key=e.ability_special_value
+  if key=="damage_reduction" or key=="damage_absorb_pct" then return math.min(100,value) end
+  return value
+ end
  if relative[field] then return base*(1+delta/100) end
  if field=="templar_assassin_6" then return base-delta end
  if field=="wisp_12" or field=="techies_13" then return math.max(0,base+delta) end
