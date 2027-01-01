@@ -378,6 +378,8 @@ function modifier_wc_blue:SyncVitalMana(opts)
    -- Buff transitioned false -> true (covers OnManaGained arriving before OnAbilityExecuted too!).
    self._soulRingBudget = math.max(self._soulRingBudget or 0, 150)
   elseif not hasSoulRingBuff and not (opts and opts.soulRingCast == true) then
+   -- Expiring borrowed mana is not damage to the real pool.
+   if baseMana and (self._soulRingTempMana or 0)>0 then baseMana=math.min(baseMana,math.max(curMana,self._vital)) end
    self._soulRingTempMana = 0
    self._soulRingBudget = 0
   end
@@ -386,6 +388,17 @@ function modifier_wc_blue:SyncVitalMana(opts)
   if baseMana == nil then baseMana = curMana end
   local explicitGain = (opts and tonumber(opts.gain) and tonumber(opts.gain) > 0) and tonumber(opts.gain) or 0
   local manaDelta = curMana - baseMana
+  -- Enemy mana removal is distinct from both HP damage and cast payment.
+  -- I.cast reconciles the latter against _syncedMana, in either event order.
+  local burnedOut=false
+  local pendingDrop = manaDelta < -0.5 and not maxManaChanged
+  if pendingDrop and opts and opts.checkBurn then
+   local borrowed=math.min(-manaDelta,self._soulRingTempMana or 0)
+   self._soulRingTempMana=(self._soulRingTempMana or 0)-borrowed
+   self._vital=math.max(0,self._vital+manaDelta+borrowed)
+   burnedOut=self._vital<0.5
+   dirty=true
+  end
   local appliedGain = 0
   -- Idempotent mana accounting: on normal ticks use manaDelta (zero 2x double-count if SyncVitalMana ran before OnManaGained);
   -- only use explicitGain on shrankMaxMana ticks where curMana dropped below old _syncedMana.
@@ -427,10 +440,16 @@ function modifier_wc_blue:SyncVitalMana(opts)
    self._vital = 0
   end
   local targetHp = (self._vital < 0.5) and 0 or math.max(1, math.floor(self._vital + 0.5))
+  if burnedOut and curHp>0 and h.Kill then
+   self._syncedMana=0
+   self._syncedHp=0
+   h:Kill(nil,opts and opts.attacker or nil)
+   return
+  end
   if targetHp > 0 and h.SetHealth and (not h.GetHealth or h:GetHealth() ~= targetHp) then
    h:SetHealth(targetHp)
   end
-  local preserveManaDrop = (opts and opts.preserveManaDrop == true)
+  local preserveManaDrop = (opts and opts.preserveManaDrop == true) or (pendingDrop and not (opts and opts.checkBurn))
   local desiredMana = clamp(self._vital + (self._soulRingTempMana or 0), 0, curMaxMana)
   if not preserveManaDrop and h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0) - desiredMana) > 0.5) then
    h:SetMana(desiredMana)
@@ -451,7 +470,7 @@ end
 
 function modifier_wc_blue:OnIntervalThink()
  if not IsServer() then return end
- self:SyncVitalMana()
+ self:SyncVitalMana({checkBurn=true})
 end
 
 function modifier_wc_blue:OnRespawn(e)
@@ -461,7 +480,7 @@ end
 
 function modifier_wc_blue:OnTakeDamage(e)
  if not IsServer() or not e or e.unit ~= self:GetParent() then return end
- self:SyncVitalMana({ damage = e.damage })
+ self:SyncVitalMana({ damage = e.damage, attacker = e.attacker, checkBurn=true })
 end
 
 function modifier_wc_blue:OnManaGained(e)

@@ -1210,6 +1210,20 @@ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
    "Path C Second Wind with actualManaSpent=150 must restore engine mana without inflating Vital Mana (got vital=" .. tostring(blueRef._vital) .. ")")
   CGMod.reset()
 
+  do
+   hl._mana=510
+   blueRef:OnSpentMana({unit=hl,ability=snow})
+   assert(blueRef._vital==600 and blueRef._syncedMana==600,"Do not pre-charge a spell as mana burn")
+   hl._mana=500
+   hl._hp=575
+   blueRef:OnTakeDamage({unit=hl,damage=25})
+   blueRef:OnIntervalThink()
+   assert(blueRef._vital==475 and hl:GetHealth()==475 and hl:GetMana()==475,"Independent HP damage and mana loss must count exactly once")
+   hl._mana=400
+   blueRef:OnIntervalThink()
+   assert(blueRef._vital==400 and hl:GetHealth()==400,"Mana burn without HP damage")
+  end
+
   -- Round-2 MAJOR #2: SyncVitalMana() observed BEFORE OnManaGained({ gain = 135 }) MUST NOT double-count (300 -> 435, NEVER 570)!
   hl._mana = 435; hl._hp = 300; blueRef._vital = 300; blueRef._syncedHp = 300; blueRef._syncedMana = 300
   blueRef:SyncVitalMana()
