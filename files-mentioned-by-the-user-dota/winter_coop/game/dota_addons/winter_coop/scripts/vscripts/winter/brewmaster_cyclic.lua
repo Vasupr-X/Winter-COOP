@@ -33,7 +33,7 @@ BrewCyclic.NATIVE_SPLIT = "brewmaster_primal_split"
 -- NOTE: Storm distances {750, 975, 1200} are exact half of {1500, 1950, 2400} per Package 6 §7 brief
 -- (docs/reference/dota2/heroes/invoker.md:211 lists 1500..3900 across 9 Wex levels).
 BrewCyclic.CFG = {
- SHARED_COOLDOWN = 20.0, -- [П]
+ SHARED_COOLDOWN = 10.0, -- [П]
  earth = {
   castRange = 800,
   speed = 800,
@@ -316,7 +316,7 @@ function BrewCyclic.sync(m)
  local liveTargetRem = (targetAb.GetCooldownTimeRemaining and tonumber(targetAb:GetCooldownTimeRemaining())) or 0
  if not swappedNow then
   if liveTargetRem <= 0.01 and (tonumber(m.brewCycleCdUntil) or 0) > curTime then
-   -- Active R ability was externally refreshed (e.g., Refresher Orb): clear stale timestamp instead of re-applying 20s CD.
+   -- Active R ability was externally refreshed (e.g., Refresher Orb): clear stale timestamp instead of re-applying 10s CD.
    m.brewCycleCdUntil = 0
   elseif liveTargetRem > 0 then
    local untilFromLive = curTime + liveTargetRem

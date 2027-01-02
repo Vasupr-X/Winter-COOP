@@ -305,7 +305,6 @@ Data.AUTO_REPLACE["sf_lich_2"]={[Data.PERSONAL_BY_ID["sf_lich_4"].requiresGift]=
 Data.AUTO_REPLACE["sf_brewmaster_9"]={[Data.PERSONAL_BY_ID["sf_brewmaster_11"].requiresGift]="sf_brewmaster_11"}
 Data.AUTO_REPLACE["sf_wisp_9"]={[Data.PERSONAL_BY_ID["sf_wisp_10"].requiresGift]="sf_wisp_10"}
 -- R7 gift-replacement exclusions: snowflakes whose base skill/mechanics are replaced or disabled when a specific gift is active.
-for i=12,15 do Data.PERSONAL_BY_ID["sf_brewmaster_"..i].forbidsGift=4 end
 Data.PERSONAL_BY_ID["sf_brewmaster_9"].forbidsGift = 3
 Data.PERSONAL_BY_ID["sf_brewmaster_10"].forbidsGift = 3
 Data.PERSONAL_BY_ID["sf_primal_beast_3"].forbidsGift = 1

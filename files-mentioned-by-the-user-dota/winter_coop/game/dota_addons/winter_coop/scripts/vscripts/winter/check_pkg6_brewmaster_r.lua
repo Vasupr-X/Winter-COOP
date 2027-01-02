@@ -514,31 +514,31 @@ local function runSuite()
   assert(#vis == 1 and vis[1] == "wc_brew_earth_boulder", "Only Earth should be visible initially")
   assert(approx(split:GetCooldownTimeRemaining(), 135.0, 0.1), "Passive Primal Split cooldown must be untouched")
 
-  -- Earth -> Fire (with 20s shared CD)
+  -- Earth -> Fire (with 10s shared CD)
   assert(BrewCyclic.advanceAndStartCooldown(h, "wc_brew_earth_boulder") == true)
   vis = countVisibleCyclic(h)
   assert(#vis == 1 and vis[1] == "wc_brew_fire_fury", "After Earth, only Fire must be visible")
-  assert(approx(h:FindAbilityByName("wc_brew_fire_fury"):GetCooldownTimeRemaining(), 20.0, 0.05), "Fire must start 20s shared CD")
+  assert(approx(h:FindAbilityByName("wc_brew_fire_fury"):GetCooldownTimeRemaining(), 10.0, 0.05), "Fire must start 10s shared CD")
 
-  -- Simulate passive Matryoshka shell transition 5s later (15s remaining CD)
+  -- Simulate passive Matryoshka shell transition 5s later (5s remaining CD)
   now = now + 5.0
   m.shellState = { index = 1 }
   BrewCyclic.sync(m)
-  assert(approx(h:FindAbilityByName("wc_brew_fire_fury"):GetCooldownTimeRemaining(), 15.0, 0.05), "Shell entry must preserve 15s R CD")
+  assert(approx(h:FindAbilityByName("wc_brew_fire_fury"):GetCooldownTimeRemaining(), 5.0, 0.05), "Shell entry must preserve 5s R CD")
   -- Shell unit triggers cast while shell active -> owner's cycle & CD advance cleanly
   local shellUnit = makeUnit("npc_dota_brewmaster_earth_2", 2, makeVec(0, 0, -128))
   shellUnit.wcBrewShell = true
   shellUnit.wcBrewOwner = h
   m.shellState = nil
   BrewCyclic.sync(m)
-  assert(approx(h:FindAbilityByName("wc_brew_fire_fury"):GetCooldownTimeRemaining(), 15.0, 0.05), "Shell exit must preserve 15s R CD")
+  assert(approx(h:FindAbilityByName("wc_brew_fire_fury"):GetCooldownTimeRemaining(), 5.0, 0.05), "Shell exit must preserve 5s R CD")
   assert(approx(split:GetCooldownTimeRemaining(), 130.0, 0.1), "Passive Primal Split CD must track independently")
 
   -- Fire -> Storm (via shellUnit owner resolution!)
   assert(BrewCyclic.advanceAndStartCooldown(shellUnit, "wc_brew_fire_fury") == true)
   vis = countVisibleCyclic(h)
   assert(#vis == 1 and vis[1] == "wc_brew_storm_tornado", "After Fire, only Storm must be visible")
-  assert(approx(h:FindAbilityByName("wc_brew_storm_tornado"):GetCooldownTimeRemaining(), 20.0, 0.05), "Storm must start 20s shared CD")
+  assert(approx(h:FindAbilityByName("wc_brew_storm_tornado"):GetCooldownTimeRemaining(), 10.0, 0.05), "Storm must start 10s shared CD")
 
   -- Storm -> Earth (without Scepter, Void NEVER appears!)
   assert(BrewCyclic.advanceAndStartCooldown(h, "wc_brew_storm_tornado") == true)
@@ -552,11 +552,11 @@ local function runSuite()
   assert(not split:IsHidden() and split:IsActivated(), "Gift 4 OFF must restore native Primal Split")
   assert(#countVisibleCyclic(h) == 0, "All cyclic abilities must be hidden when Gift 4 is OFF")
 
-  -- Re-enable Gift 4 while shared CD still active (~15s remaining)
+  -- Re-enable Gift 4 while shared CD still active (~5s remaining)
   now = now + 5.0
   m.on[4] = 1
   BrewCyclic.sync(m)
-  assert(approx(h:FindAbilityByName("wc_brew_earth_boulder"):GetCooldownTimeRemaining(), 15.0, 0.05), "Re-enabling Gift 4 must preserve active shared CD")
+  assert(approx(h:FindAbilityByName("wc_brew_earth_boulder"):GetCooldownTimeRemaining(), 5.0, 0.05), "Re-enabling Gift 4 must preserve active shared CD")
 
   -- 4. Cycle WITH Scepter: Earth -> Fire -> Storm -> Void -> Earth; drop Scepter on Void -> clamps to Earth
   h._scepter = true
@@ -567,7 +567,7 @@ local function runSuite()
   assert(BrewCyclic.advanceAndStartCooldown(h, "wc_brew_storm_tornado") == true)
   vis = countVisibleCyclic(h)
   assert(#vis == 1 and vis[1] == "wc_brew_void_pull", "With Scepter, Storm must advance to Void")
-  assert(approx(h:FindAbilityByName("wc_brew_void_pull"):GetCooldownTimeRemaining(), 20.0, 0.05), "Void must start 20s shared CD")
+  assert(approx(h:FindAbilityByName("wc_brew_void_pull"):GetCooldownTimeRemaining(), 10.0, 0.05), "Void must start 10s shared CD")
 
   -- Drop Scepter while on Void -> MUST clamp back to Earth
   h._scepter = false

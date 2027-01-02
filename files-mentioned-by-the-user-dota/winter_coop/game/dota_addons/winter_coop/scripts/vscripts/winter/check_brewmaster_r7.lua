@@ -776,7 +776,7 @@ local function runSuite()
   for i=11,15 do
    local id="sf_brewmaster_"..i
    assert(Snowflakes.isCompatible(id,{hero="brewmaster",personalGifts={}})==(i~=11))
-   assert(Snowflakes.isCompatible(id,{hero="brewmaster",personalGifts={[3]=1,[4]=1}})==(i==11))
+   assert(Snowflakes.isCompatible(id,{hero="brewmaster",personalGifts={[3]=1,[4]=1}}))
   end
   local ok9WithG3, why9WithG3 = Snowflakes.isCompatible("sf_brewmaster_9", { hero = "brewmaster", personalGifts = { [3] = true } })
   assert(not ok9WithG3 and why9WithG3 == "forbidden_by_gift", "sf_brewmaster_9 must be forbidden when Gift 3 replaces Drunken Brawler stances")

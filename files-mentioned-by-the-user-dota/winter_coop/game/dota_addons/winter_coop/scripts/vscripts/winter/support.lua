@@ -405,10 +405,15 @@ local function spawnShellUnit(h,st,index,pos)
   if shell.SetOwner then shell:SetOwner(h) end
   if shell.SetControllableByPlayer then shell:SetControllableByPlayer(id,true) end
  end
- local shellMaxHp=math.max(1,math.floor(st.maxHp*spec.hpPct+0.5))
+ local shellMaxHp=math.max(1,math.floor(st.maxHp*spec.hpPct+sfStat(h,"brewmaster_12")+0.5))
  if shell.SetBaseMaxHealth then shell:SetBaseMaxHealth(shellMaxHp) end
  if shell.SetMaxHealth then shell:SetMaxHealth(shellMaxHp) end
  if shell.SetHealth then shell:SetHealth(shellMaxHp) end
+ local bonus=sfStat(h,"brewmaster_13")
+ if bonus~=0 then
+  shell:SetBaseDamageMin(shell:GetBaseDamageMin()+bonus)
+  shell:SetBaseDamageMax(shell:GetBaseDamageMax()+bonus)
+ end
  shell.wcBrewShell=true
  shell.wcBrewOwner=h
  shell.wcBrewShellKey=spec.key
