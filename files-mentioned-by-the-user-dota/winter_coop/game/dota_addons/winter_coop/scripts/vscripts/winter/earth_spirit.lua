@@ -241,7 +241,7 @@ function shot:GetModifierAttackRangeBonus()
  local dist=X.valid(a) and type(a.GetSpecialValueFor)=="function" and a:GetSpecialValueFor("rock_distance")
  if type(dist)~="number" or dist<=0 then dist=M.CFG.g1FallbackRockDistance end
  local baseRange=(X.valid(p) and type(p.GetBaseAttackRange)=="function" and p:GetBaseAttackRange()) or 0
- return math.max(0,dist+sfStat(p,"earth_spirit_2")-baseRange)
+ return math.max(0,dist-baseRange)
 end
 function shot:GetModifierProjectileName() return X.fx.empty end
 function shot:GetModifierTotalDamageOutgoing_Percentage(e) if not e.inflictor and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then return -100 end end
@@ -250,7 +250,15 @@ function slow:GetModifierMoveSpeedBonus_Percentage()
  local a=self:GetAbility()
  local c=self and self.GetCaster and self:GetCaster() or nil
  local base=(X.valid(a) and type(a.GetSpecialValueFor)=="function" and a:GetSpecialValueFor("move_slow")) or 0
- return -math.min(100,math.max(0,base*C.slow+sfStat(c,"earth_spirit_3")))
+ -- Scale the base slow before adding percentage points. The native
+ -- special already includes the bonus, so read its raw value on server.
+ if not IsServer or IsServer() then
+  if X.valid(a) and a.GetLevelSpecialValueNoOverride and a.GetLevel then
+   base=a:GetLevelSpecialValueNoOverride("move_slow",math.max(0,a:GetLevel()-1)) or 0
+  end
+  return -math.min(100,math.max(0,base*C.slow+sfStat(c,"earth_spirit_3")))
+ end
+ return -math.min(100,math.max(0,base*C.slow))
 end
 R.mod("rolling",nil,{[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_SILENCED]=true})
 local function add(m,u)
@@ -351,7 +359,7 @@ local function launch(m,b,dir,attack)
  rockDmg=rockDmg+sfStat(h,"earth_spirit_1")
  local rockDist=learned and o:GetSpecialValueFor("rock_distance") or 0
  if rockDist<=0 then rockDist=M.CFG.g1FallbackRockDistance end
- rockDist=rockDist+sfStat(h,"earth_spirit_2")
+
  local speed=(o and R.val(o,"speed",900)) or 900
  b.chain=nil b.v=dir*speed b.left=rockDist
  b.damage=(attack~=nil) and M.computeG1StoneDamage(rockDmg,attack) or rockDmg

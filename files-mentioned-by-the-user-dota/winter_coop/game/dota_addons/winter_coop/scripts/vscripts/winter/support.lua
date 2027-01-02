@@ -1040,7 +1040,7 @@ local function computeTetherMovespeed(m,h)
  for v in pairs(m.links or {}) do if X.live(v) and not v.wcGone then cnt=cnt+1 end end
  if cnt<=0 then return 0 end
  local tether=h.FindAbilityByName and h:FindAbilityByName("wisp_tether")
- local ms=(tether and tether:GetSpecialValueFor("movespeed") or 0)+sfStat(h,"wisp_3")
+ local ms=(tether and tether:GetSpecialValueFor("movespeed") or 0)
  return ms>0 and ms or 0
 end
 local function syncChargeMovespeed(m,h)
@@ -1443,7 +1443,7 @@ local rotateAbility=R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
   ang=ang+dt*C.orbit r=math.max(130,math.min(700,r+dt*m.rad*220))
   local p=GetGroundPosition(u:GetAbsOrigin()+Vector(math.cos(ang),math.sin(ang),0)*r,h)
   h:SetAbsOrigin(p)
-  R.foes(h,p,(R.val(o,"hero_hit_radius",110)+sfStat(h,"wisp_5"))*1.35,function(v)
+  R.foes(h,p,R.val(o,"hero_hit_radius",110)*1.35,function(v)
    if (hits[v] or -1)<t then
     hits[v]=t+C.collision X.pop("healJ",nil,nil,v)
     X.hurt(h,a,v,5*(R.val(o,"hero_damage",100)+sfStat(h,"wisp_4")))
@@ -1748,9 +1748,7 @@ function I.tick(m,e,h,on)
  if not X.live(h) then I.cleanup(m) return end
  local now=X.now()
  local tether=h:FindAbilityByName("wisp_tether")
- local range=tether and tether:GetCastRange(h:GetAbsOrigin(),nil) or 1000
- if range<=0 then range=1000 end
- range=range+sfStat(h,"wisp_2")
+ local range=tether and R.val(tether,"radius",1000) or 1000
  m.links=m.links or {} m.linksExit=m.linksExit or {}
  if on[1]==0 then clearAllLinks(m) end
  if not m.portalThinkActive then stepPortals(m,h,on) end

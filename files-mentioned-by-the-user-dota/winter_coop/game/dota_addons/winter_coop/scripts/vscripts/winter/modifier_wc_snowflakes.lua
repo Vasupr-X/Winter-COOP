@@ -25,6 +25,11 @@ local FIELDS = {
 
 -- Only values not already added by gift handlers. Use raw values to avoid recursion.
 local specials = {
+ earth_spirit_boulder_smash={rock_distance="earth_spirit_2",move_slow="earth_spirit_3"},
+ earth_spirit_rolling_boulder={damage_str="earth_spirit_5",distance="earth_spirit_7"},
+ earth_spirit_magnetize={cast_radius="earth_spirit_14"},
+ wisp_tether={tether_heal_amp="wisp_1",tether_mana_amp="wisp_1",radius="wisp_2",movespeed="wisp_3"},
+ wisp_spirits={hero_hit_radius="wisp_5"},
  brewmaster_cinder_brew={total_ignite_damage="brewmaster_5"},
  brewmaster_drunken_brawler={crit_multiplier="brewmaster_9",magic_resist="brewmaster_9",bonus_armor="brewmaster_9",dodge_chance="brewmaster_9",bonus_move_speed="brewmaster_9",attack_speed="brewmaster_9",brewed_up_duration="brewmaster_10"},
  brewmaster_primal_split={bonus_brewling_hp="brewmaster_12",bonus_damage="brewmaster_13",duration="brewmaster_14",AbilityCooldown="brewmaster_15"},
@@ -53,7 +58,7 @@ local specials = {
  wisp_relocate = {cast_delay="wisp_12"},
  wisp_equilibrium = {damage_amplification="wisp_13", heal_amplification="wisp_13"},
 }
-local relative = {templar_assassin_14=true, drow_ranger_13=true, wisp_13=true}
+local relative = {wisp_1=true,templar_assassin_14=true, drow_ranger_13=true, wisp_13=true}
 local seen = {}
 for _,keys in pairs(specials) do
  for _,field in pairs(keys) do
