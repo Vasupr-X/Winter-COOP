@@ -337,4 +337,66 @@ function IoR7.resumeLinear(extra,loc)
  IoR7.linear(r.opts,r.used)
 end
 
+-- Keep the same target, effect, dodgeability and spell payload on a new flight.
+-- Retire the old leg before destruction because it may send a nil-target callback.
+local tracking={}
+function IoR7.track(opts)
+ if not ProjectileManager.DestroyTrackingProjectile or not next(IoR7.activePortals) then
+  return ProjectileManager:CreateTrackingProjectile(opts)
+ end
+ serial=serial+1
+ local id=serial
+ opts.ExtraData=opts.ExtraData or {}
+ opts.ExtraData.wcTransit=id
+ opts.ExtraData.wcLeg=1
+ local prev=opts.vSourceLoc or opts.Source:GetAbsOrigin()
+ local handle=ProjectileManager:CreateTrackingProjectile(opts)
+ if not handle then return end
+ tracking[id]={prev=prev,opts=opts,handle=handle,used={},leg=1,last=GameRules:GetGameTime()}
+ GameRules:GetGameModeEntity():SetContextThink("wcIoTrack"..id,function()
+  local r=tracking[id]
+  if not r then return end
+  if GameRules:GetGameTime()-r.last<2 then return 2 end
+  if r.opts.Ability and r.opts.Ability:IsNull() then tracking[id]=nil return end
+  if r.opts.Target and r.opts.Target.IsNull and r.opts.Target:IsNull() then tracking[id]=nil return end
+  if ProjectileManager.GetTrackingProjectileLocation and ProjectileManager:GetTrackingProjectileLocation(r.handle) then return 2 end
+  tracking[id]=nil
+ end,2)
+ return handle
+end
+
+function IoR7.endTracking(data)
+ local id=data and tonumber(data.wcTransit)
+ if not id then return true end
+ local r=tracking[id]
+ if not r or r.leg~=tonumber(data.wcLeg) then return false end
+ tracking[id]=nil
+ return true
+end
+
+function IoR7.thinkTracking(pos,data)
+ local id=data and tonumber(data.wcTransit)
+ if not id then return pos end
+ local r=tracking[id]
+ if not r or r.leg~=tonumber(data.wcLeg) then return nil end
+ r.last=GameRules:GetGameTime()
+ local cross=IoR7.crossing(r.prev,pos,r.used)
+ r.prev=pos
+ if not cross then return pos end
+ local opts={ExtraData={}}
+ for k,v in pairs(r.opts) do if k~="ExtraData" then opts[k]=v end end
+ for k,v in pairs(r.opts.ExtraData) do opts.ExtraData[k]=v end
+ opts.ExtraData.wcLeg=r.leg+1
+ opts.Source=nil
+ opts.iSourceAttachment=nil
+ opts.vSourceLoc=cross.dest
+ local handle=ProjectileManager:CreateTrackingProjectile(opts)
+ if not handle then return pos end
+ local old=r.handle
+ r.used[cross.pair]=true
+ r.prev,r.handle,r.leg,r.opts=cross.dest,handle,r.leg+1,opts
+ ProjectileManager:DestroyTrackingProjectile(old)
+ return cross.at,cross.dest
+end
+
 return IoR7

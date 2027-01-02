@@ -229,9 +229,29 @@ function S.bolt(a)
    impactAt(h,a,o,ctx,target,q,false)
    nextTarget(target,q)
   end
+  local prev,used=p,{}
   local timeout=X.now()+6
   X.timer(h,0,function()
    if not X.valid(a) or not a.links or not a.links[id] or X.now()>timeout or not X.live(h) then return end
+   local pm=ProjectileManager
+   if pm.GetTrackingProjectileLocation and pm.DestroyTrackingProjectile then
+    local pos=pm:GetTrackingProjectileLocation(id)
+    local cross=pos and require("winter.io_r7").crossing(prev,pos,used)
+    prev=pos or prev
+    if cross and X.live(u) then
+     opts.Source=nil
+     opts.iSourceAttachment=nil
+     opts.vSourceLoc=cross.dest
+     local nextId=pm:CreateTrackingProjectile(opts)
+     if nextId then
+      local old=id
+      a.links[nextId],a.links[old]=a.links[old],nil
+      ctx.linkIds[nextId],ctx.linkIds[old]=true,nil
+      id,prev,used[cross.pair]=nextId,cross.dest,true
+      pm:DestroyTrackingProjectile(old)
+     end
+    end
+   end
    return .02
   end,function()
    if X.valid(a) and a.links then a.links[id]=nil end

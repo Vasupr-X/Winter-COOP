@@ -180,6 +180,7 @@ function M:_beginSegment(parent, startPos, target, fallbackPos)
  self._target = target
  self._lastPos = rawTarget
  self._goalPos = self:_clamp(rawTarget)
+ self._portalUsed = {}
  self._segStartPos = startPos
  self._segStartZ = self:_groundZ(parent, startPos.x, startPos.y, startPos.z)
  self._segGoalZ = self:_groundZ(parent, self._goalPos.x, self._goalPos.y, self._goalPos.z)
@@ -355,6 +356,22 @@ function M:UpdateHorizontalMotion(me, dt)
  local dy = goal.y - cur.y
  local dist2D = math.sqrt(dx * dx + dy * dy)
  local step = self._speed * math.max(0, tonumber(dt) or 0)
+
+ if dist2D>0 and step>0 then
+  local fraction=math.min(1,step/dist2D)
+  local q=Vector(cur.x+dx*fraction,cur.y+dy*fraction,cur.z)
+  local cross=require("winter.io_r7").crossing(cur,q,self._portalUsed)
+  if cross then
+   local used=self._portalUsed or {}
+   used[cross.pair]=true
+   local exit=self:_clamp(cross.dest)
+   me:SetAbsOrigin(exit)
+   self:_beginSegment(me,exit,target,self._lastPos)
+   self._portalUsed=used
+   self:_updateFxDir(exit,self._goalPos,self._speed)
+   return
+  end
+ end
 
  if dist2D <= math.max(self._arrivalDist, step) then
   local landPos = self:_groundPos(me, goal)

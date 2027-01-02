@@ -461,7 +461,6 @@ local function runSuite()
    recordMatchAction = function(pid, kind, name) profilerCalls[#profilerCalls + 1] = { pid = pid, kind = kind, name = name } end,
   }
   package.loaded["winter.pack"] = { init = noop, attack = noop, landed = noop, tick = noop }
-  package.loaded["winter.io_r7"] = {}
   package.loaded["winter.boss_immunity"] = {
    filterModifierGained = function() return true end,
    isBoss = function() return false end,

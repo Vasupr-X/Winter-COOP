@@ -598,7 +598,7 @@ local function fly(a,m,from,target,visited,isBounce,originPos)
  end
  -- Omit vSourceLoc when launching from a live entity so Source + iSourceAttachment never force Z=0 feet origin.
  if useSourceLoc then opts.vSourceLoc=startPos+Vector(0,0,80) end
- local handle=ProjectileManager:CreateTrackingProjectile(opts)
+ local handle=require("winter.io_r7").track(opts)
  if not handle then
   clearFlightRecord(a,m,id,s)
   return nil
@@ -624,16 +624,20 @@ end
 function wc_toss:OnProjectileThink_ExtraData(p,k)
  local s=self.flights and self.flights[tonumber(k.flight)]
  if not s or s.epoch~=X.epoch or not X.valid(s.m) or s.m.h.wcGone then return end
- if not s.prev then s.prev=p return end
+ local exit
+ p,exit=require("winter.io_r7").thinkTracking(p,k)
+ if not p then return end
+ if not s.prev then s.prev=exit or p return end
  local h=s.m.h
  local nat=native(self)
  local width=(nat and nat.GetSpecialValueFor and nat:GetSpecialValueFor("passthrough_width")) or 150
  for _,u in ipairs(FindUnitsInLine(h:GetTeamNumber(),s.prev,p,nil,width,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,0)) do
   if u.winterFoe and u~=s.target then impact(self,s,u,true) end
  end
- s.prev=p
+ s.prev=exit or p
 end
 function wc_toss:OnProjectileHit_ExtraData(u,p,k)
+ if not require("winter.io_r7").endTracking(k) then return true end
  local id=tonumber(k.flight)
  local s=self.flights and self.flights[id]
  if not s then return true end

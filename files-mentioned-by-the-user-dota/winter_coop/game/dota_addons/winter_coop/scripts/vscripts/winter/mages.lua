@@ -366,7 +366,7 @@ local phaseSkill=R.skill("phase","puck_phase_shift",function(m,a,o,h)
      a.wcPhaseShots[shotId]={caster=h,m=m,state=state,epoch=state.epoch,resolved=false}
      state.shotIds[shotId]=true
      -- Omit vSourceLoc when launching from live unit so Source + iSourceAttachment never conflict with vSourceLoc.
-     ProjectileManager:CreateTrackingProjectile({
+     require("winter.io_r7").track({
       Target=u,Source=src,Ability=a,EffectName=effect,
       iMoveSpeed=speed,bDodgeable=true,bProvidesVision=false,bIsAttack=true,
       iSourceAttachment=pair.attach,
@@ -386,7 +386,11 @@ local phaseSkill=R.skill("phase","puck_phase_shift",function(m,a,o,h)
   releasePhaseIfDone(m,state)
  end)
 end)
+function phaseSkill:OnProjectileThink_ExtraData(pos,data)
+ require("winter.io_r7").thinkTracking(pos,data)
+end
 function phaseSkill:OnProjectileHit_ExtraData(target,loc,extra)
+ if not require("winter.io_r7").endTracking(extra) then return true end
  local id=extra and tonumber(extra.wcPhaseShot)
  local shot=id and self.wcPhaseShots and self.wcPhaseShots[id]
  if not shot then return true end

@@ -184,7 +184,11 @@ function sap:CastFilterResultTarget(u)
  return UF_SUCCESS
 end
 function sap:GetCustomCastErrorTarget() return "#dota_hud_error_cant_cast_on_self" end
+function sap:OnProjectileThink_ExtraData(pos,data)
+ require("winter.io_r7").thinkTracking(pos,data)
+end
 function sap:OnProjectileHit_ExtraData(u,p,d)
+ if not require("winter.io_r7").endTracking(d) then return true end
  local h=self:GetCaster()
  if X.live(u) and X.valid(h) and not h.wcGone and tonumber(d.epoch)==X.epoch then
   local armor=u:GetPhysicalArmorValue(false)
@@ -199,7 +203,7 @@ function M.attack(m,e,h,on)
  R.foes(h,h:GetAbsOrigin(),h:Script_GetAttackRange()+200,function(u)
   if u~=e.target and n<C.shots and u:HasModifier(sleep) and not u:IsInvisible() then
    n=n+1
-   ProjectileManager:CreateTrackingProjectile({Target=u,Source=h,Ability=a,EffectName=X.fx.arrow9,iMoveSpeed=h:GetProjectileSpeed(),bDodgeable=true,iSourceAttachment=DOTA_PROJECTILE_ATTACHMENT_ATTACK_1,ExtraData={damage=h:GetAverageTrueAttackDamage(u)*C.factor,epoch=X.epoch}})
+   require("winter.io_r7").track({Target=u,Source=h,Ability=a,EffectName=X.fx.arrow9,iMoveSpeed=h:GetProjectileSpeed(),bDodgeable=true,iSourceAttachment=DOTA_PROJECTILE_ATTACHMENT_ATTACK_1,ExtraData={damage=h:GetAverageTrueAttackDamage(u)*C.factor,epoch=X.epoch}})
   end
  end)
 end

@@ -34,9 +34,13 @@ function F.init(r)
   local c=self.casts[id]
   if not c or not X.valid(from) or not X.live(u) or not X.valid(c.a) then return end
   c.seen[u]=true
-  ProjectileManager:CreateTrackingProjectile({Source=from,Target=u,Ability=self,EffectName=X.fx.orb,iMoveSpeed=c.a:GetSpecialValueFor(c.n==0 and "initial_projectile_speed" or "projectile_speed"),bDodgeable=false,ExtraData={serial=id}})
+  require("winter.io_r7").track({Source=from,Target=u,Ability=self,EffectName=X.fx.orb,iMoveSpeed=c.a:GetSpecialValueFor(c.n==0 and "initial_projectile_speed" or "projectile_speed"),bDodgeable=false,ExtraData={serial=id}})
  end
- function cold:OnProjectileHit_ExtraData(u,p,k)
+ function cold:OnProjectileThink_ExtraData(pos,data)
+ require("winter.io_r7").thinkTracking(pos,data)
+end
+function cold:OnProjectileHit_ExtraData(u,p,k)
+ if not require("winter.io_r7").endTracking(k) then return true end
   local id=tonumber(k and k.serial) local c=self.casts and self.casts[id]
   local h=self:GetCaster()
   if not c or not X.valid(h) or not X.live(u) or not X.valid(c.a) then return true end

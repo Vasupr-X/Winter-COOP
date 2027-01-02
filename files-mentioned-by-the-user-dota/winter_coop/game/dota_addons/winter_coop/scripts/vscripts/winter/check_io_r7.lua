@@ -463,6 +463,17 @@ local function runSuite()
   IoR7.clearPortals(999)
   IoR7.resumeLinear(legs[3].ExtraData,at)
   assert(#legs==4 and math.abs(legs[4].vSpawnOrigin.x-at.x)<.001)
+  IoR7.placePortalPair(999,makeVec(400,0,0),makeVec(4000,0,0),0)
+  local shots,removed={},nil
+  ProjectileManager.CreateTrackingProjectile=function(_,opts) shots[#shots+1]=opts return #shots end
+  ProjectileManager.DestroyTrackingProjectile=function(_,id) removed=id end
+  IoR7.track({Target=src,vSourceLoc=makeVec(0,0,0),ExtraData={flight=17},bDodgeable=true})
+  local stop,exit=IoR7.thinkTracking(makeVec(700,0,0),shots[1].ExtraData)
+  assert(removed==1 and #shots==2 and shots[2].Target==src and shots[2].bDodgeable)
+  assert(stop.x<400 and exit.x==4000 and shots[2].ExtraData.flight==17)
+  assert(not IoR7.endTracking(shots[1].ExtraData))
+  assert(IoR7.endTracking(shots[2].ExtraData) and not IoR7.endTracking(shots[2].ExtraData))
+  IoR7.clearPortals(999)
   _G.ProjectileManager=prev
  end
  require("winter.support")(R)

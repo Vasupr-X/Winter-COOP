@@ -533,9 +533,28 @@ function wc_orbit:OnSpellStart()
      bProvidesVision=false,
      vSourceLoc=srcLoc,
     }
-    ProjectileManager:CreateTrackingProjectile(projOpts)
+    s.visualId=ProjectileManager:CreateTrackingProjectile(projOpts)
+    s.portalUsed={}
+   end
+   local pm=ProjectileManager
+   if s.visualId and pm.DestroyTrackingProjectile and delta:Length2D()>0 then
+    local q=p+delta:Normalized()*math.min(delta:Length2D(),speed*dt)
+    local cross=require("winter.io_r7").crossing(p,q,s.portalUsed)
+    if cross then
+     local replacement=pm:CreateTrackingProjectile({Target=target,Ability=self,EffectName=X.fx.orb,
+      iMoveSpeed=speed,bDodgeable=false,bProvidesVision=false,vSourceLoc=cross.dest+Vector(0,0,110)})
+     if replacement then
+      pm:DestroyTrackingProjectile(s.visualId)
+      s.visualId=replacement
+      s.portalUsed[cross.pair]=true
+      dt=dt*(1-cross.t)
+      p=cross.dest
+      delta=center-p
+     end
+    end
    end
    if delta:Length2D()<=speed*dt+15 then
+    s.visualId=nil
     p=center s.arrived=t s.jumps=s.jumps+1
     h:SetAbsOrigin(p)
     if ParticleManager and ParticleManager.CreateParticle and X.fx.orbHit then

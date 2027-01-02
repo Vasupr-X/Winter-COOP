@@ -452,7 +452,7 @@ function wc_brew_earth_boulder:OnSpellStart()
  -- UNVERIFIED_L3: sound event name pending verification against game_sounds_brewmaster.vsndevts.
  emitSafeSound(caster, "Hero_Brewmaster.Attack")
  if ProjectileManager and ProjectileManager.CreateTrackingProjectile then
-  ProjectileManager:CreateTrackingProjectile({
+  require("winter.io_r7").track({
    Target = target,
    Source = caster,
    Ability = self,
@@ -466,6 +466,14 @@ function wc_brew_earth_boulder:OnSpellStart()
   })
  end
  BrewCyclic.advanceAndStartCooldown(caster, "wc_brew_earth_boulder")
+end
+
+function wc_brew_earth_boulder:OnProjectileThink_ExtraData(pos,data)
+ require("winter.io_r7").thinkTracking(pos,data)
+end
+function wc_brew_earth_boulder:OnProjectileHit_ExtraData(target,loc,extra)
+ if not require("winter.io_r7").endTracking(extra) then return true end
+ return self:OnProjectileHit(target,loc)
 end
 
 function wc_brew_earth_boulder:OnProjectileHit(target, loc)
