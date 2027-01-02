@@ -903,7 +903,7 @@ end
 -- R7 §17.3.17 Io (Confirmed Dec 24, 18:53 MSK):
 -- Gift 1: Q Controllable Multi-Tether (up to 3 allies, toggle per ally, 150% split transfer)
 -- Gift 2: W Big Orbital Spirit (cancelled growth removed)
--- Gift 3: Innate Equilibrium "Эмпатия" (70/30 damage split: enemy/friendly/genuine self-damage, never HP costs; single-target negative debuff duration split ONLY — Package 6 §6 reversal: positive effects NEVER split!)
+-- Gift 3: Innate Equilibrium "Эмпатия" (70/30 damage split: enemy/friendly/genuine self-damage, never HP costs; R8 individual buff/debuff durations)
 -- Gift 4: R Relocate Portal Pair (A <-> B with shared winter/spatial.lua Tether length & exit lockout)
 local io=R.mod("charge",{MODIFIER_EVENT_ON_HEALTH_GAINED,MODIFIER_EVENT_ON_MANA_GAINED,MODIFIER_EVENT_ON_TAKEDAMAGE,MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE,MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
 function io:GetTexture() return "wisp_tether" end
@@ -1266,7 +1266,7 @@ function I.filterDamage(m,e)
  return {primaryDamage=primaryDamage,originalDamage=raw,redirects=redirects,damageType=dmgType,applied=true}
 end
 -- Empathy modifier duration split helper for SetModifierGainedFilter (Package 6 §6 reversal).
--- NEVER splits positive buffs/effects (ally-cast spells/items, self-casts, auras). ONLY splits single-target negative debuffs!
+-- R8: share duration only. Require a confirmed primary recipient for ally buffs.
 -- Returns allow (bool), plan ({ primaryDuration, originalDuration, copies, applied } | nil).
 function I.filterModifierGained(m,filterTable)
  if not m or not filterTable or IoR7.empathyModGuard or m.empathyModGuard or not m.on or m.on[3]~=1 then return true end
@@ -1278,8 +1278,7 @@ function I.filterModifierGained(m,filterTable)
  local ability=filterTable.ability or (filterTable.entindex_ability_const and filterTable.entindex_ability_const>0 and EntIndexToHScript(filterTable.entindex_ability_const))
  if not X.live(h) or not X.live(parent) then return true end
  if parent:GetTeamNumber()~=h:GetTeamNumber() or (parent.IsRealHero and not parent:IsRealHero()) then return true end
- -- Package 6 §6 reversal: positive effects (ally-cast spells/items, self-casts, auras) are NEVER split under ANY circumstances!
- if not X.valid(caster) or caster==parent then return true end
+ if not X.valid(caster) then return true end
  local sameTeam=(caster.GetTeamNumber and parent.GetTeamNumber and caster:GetTeamNumber()==parent:GetTeamNumber()) or false
  local isDebuffVal=filterTable.isDebuff
  if isDebuffVal==nil then isDebuffVal=filterTable.is_debuff end
@@ -1291,7 +1290,6 @@ function I.filterModifierGained(m,filterTable)
   isSelf=(caster==parent),
   sameTeam=sameTeam,
  }
- if not IoR7.classifyModifier(modName,dur,clsOpts) then return true end
  if X.valid(ability) and ability.GetBehaviorInt and bit then
   local beh=ability:GetBehaviorInt()
   if type(beh)=="number" then
@@ -1303,6 +1301,9 @@ function I.filterModifierGained(m,filterTable)
    local hasUnitTarget=(unitMask>0 and bit.band(beh,unitMask)~=0)
    local hasAoe=(aoeMask>0 and bit.band(beh,aoeMask)~=0)
    if hasUnitTarget then
+    if sameTeam and ability.GetCursorTarget then
+     clsOpts.primary=ability:GetCursorTarget()==parent
+    end
     -- KB §17.3.17: Hybrid UNIT_TARGET+AOE spells (e.g. sven_storm_bolt) split ONLY on primary cursor target.
     -- UNVERIFIED_ENGINE: confirm GetCursorTarget() on in-flight UNIT_TARGET+AOE projectiles in L3.
     if hasAoe then
@@ -1315,6 +1316,7 @@ function I.filterModifierGained(m,filterTable)
    end
   end
  end
+ if not IoR7.classifyModifier(modName,dur,clsOpts) then return true end
  local allyList,linkSet=getActiveLinks(m,h)
  if #allyList==0 then return true end
  local isIo=(parent==h)

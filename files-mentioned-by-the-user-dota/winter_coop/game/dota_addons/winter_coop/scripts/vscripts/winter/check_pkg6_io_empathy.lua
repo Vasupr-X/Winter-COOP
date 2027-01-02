@@ -1,6 +1,6 @@
 -- Self-contained Lua 5.1/LuaJIT behavioral test suite for Package 6 Track 6A-4:
 -- Io Empathy Design Reversal (Package 6 §6):
---   1. Positive effects NEVER split (Glimmer Cape, Solar Crest, Bloodlust, Healing Salve, Pavise,
+--   1. Unconfirmed positive effects never split (Glimmer Cape, Solar Crest, Bloodlust, Healing Salve, Pavise,
 --      Force Staff, Io Overcharge, Lotus Orb, Crimson Guard, Medallion addition, self/aura/arbitrary ally buff)
 --   2. Single-target negative debuff splits (70/15/15 duration); AoE / aura negative debuffs do NOT split
 --   3. Enemy single-target, AoE, and DoT damage (including fractional ticks & enemy HPLOSS) split 70/15/15
@@ -488,7 +488,7 @@ local function runSuite()
  end
 
  -- =========================================================================
- -- 1. Positive effects are NEVER split under ANY circumstances (0% propagated!)
+ -- 1. Untargeted effects are not split (0% propagated!)
  -- =========================================================================
  do
   local ioH, im, a1, a2, a3 = resetScene(3)
@@ -515,8 +515,23 @@ local function runSuite()
    assert(okCls == false, "classifyModifier must reject positive effect: " .. c.name)
    local ft = { parent = a1, caster = c.caster, name_const = c.name, duration = c.dur }
    local allow, plan = I.filterModifierGained(im, ft)
-   assert(allow == true and plan == nil and ft.duration == c.dur, "Positive effect must NEVER split: " .. c.name)
+   assert(allow == true and plan == nil and ft.duration == c.dur, "Unconfirmed positive effect must not split: " .. c.name)
    assert(ioH._mods[c.name] == nil and a2._mods[c.name] == nil and a3._mods[c.name] == nil, "0% propagated for positive effect: " .. c.name)
+  end
+  do
+   local ab={IsNull=function() return false end,GetBehaviorInt=function() return 8 end,GetCursorTarget=function() return a1 end}
+   local name="modifier_ogre_magi_bloodlust"
+   local buff={parent=a1,caster=a2,ability=ab,name_const=name,duration=20}
+   local _,plan=I.filterModifierGained(im,buff)
+   assert(plan and plan.applied and math.abs(buff.duration-15)<.001)
+   assert(ioH._mods[name]._duration==3 and a2._mods[name]._duration==1 and a3._mods[name]._duration==1)
+   assert(ioH._mods[name]._caster==a2 and ioH._mods[name]._ability==ab)
+   for _,bad in ipairs({{parent=a3},{isAura=true},{isAoeSecondary=true}}) do
+    local f={parent=a1,caster=a2,ability=ab,name_const=name,duration=20}
+    for k,v in pairs(bad) do f[k]=v end
+    local _,reject=I.filterModifierGained(im,f)
+    assert(not reject and f.duration==20)
+   end
   end
   -- Also reject explicit isBuff=true / isDebuff=false even on enemy caster!
   local enemy = makeUnit("enemy_caster", DOTA_TEAM_BADGUYS, makeVec(400, 0, 0))

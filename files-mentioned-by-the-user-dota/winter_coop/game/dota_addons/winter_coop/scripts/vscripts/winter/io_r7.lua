@@ -1,7 +1,7 @@
 -- R7 §17.3.17 Io Complete Rework (Confirmed Dec 24, 18:53 MSK):
 --   Q Tether: controllable multi-links (up to 3 allies, toggle per-ally), 150% total heal/mana transfer split equally
 --   W Spirits: 1 big orbital spirit (R6 preserved, cancelled growth removed)
---   Innate Equilibrium ("Эмпатия"): exact 70/30 bidirectional network split for damage (enemy/friendly/genuine self-damage; never HP-as-resource costs) & single-target negative debuff durations (Package 6 §6 reversal: positive effects NEVER split!)
+--   Innate Equilibrium ("Эмпатия"): exact 70/30 bidirectional network split for damage (enemy/friendly/genuine self-damage; never HP-as-resource costs) & individual effect durations (R8)
 --   R Relocate: Portal Pair (A <-> B) built on shared winter/spatial.lua with exit lockout & portal-aware Tether length
 local Spatial = require("winter.spatial")
 local Trace = require("winter.trace")
@@ -68,8 +68,7 @@ function IoR7.computeEmpathySplit(amount, isIoOriginal, originalAllyId, linkedAl
 end
 
 -- Pure-Lua classification for Empathy modifier duration splitting (Package 6 §6 reversal).
--- Positive effects (ally-cast spells, ally-cast items, self-cast buffs, auras) are NEVER split under ANY circumstances.
--- Only single-target negative debuffs (non-aura, non-AoE, non-excluded) split duration.
+-- R8: explicit unit-target effects only. A positive effect needs a confirmed primary target.
 -- NOTE: Valve modifier names below are UNVERIFIED_KV against patch 7052 npc_items.txt / npc_abilities.txt.
 IoR7.damageFilterInstalled = IoR7.damageFilterInstalled or false
 local NEGATIVE_EMPATHY_ITEM_MODS = {
@@ -104,16 +103,18 @@ local PROHIBITED_EMPATHY_MODS = {
  modifier_bounty_hunter_wind_walk = true,
  modifier_abaddon_borrowed_time = true,
  modifier_dazzle_shallow_grave = true,
- -- Package 6 §6: explicit positive buff prohibitions (UNVERIFIED_KV against patch 7052)
- modifier_ogre_magi_bloodlust = true,
- modifier_wisp_overcharge = true,
- modifier_item_glimmer_cape_fade = true,
- modifier_item_solar_crest_armor_addition = true,
- modifier_item_lotus_orb_active = true,
- modifier_item_crimson_guard_extra = true,
- modifier_item_pavise_shield = true,
- modifier_item_medallion_of_courage_armor_addition = true,
- modifier_item_force_staff_active = true,
+ modifier_wisp_overcharge=true,
+ modifier_item_crimson_guard_extra=true,
+ modifier_item_force_staff_active=true,
+}
+local TARGET_BUFFS={
+ modifier_ogre_magi_bloodlust=true,
+ modifier_item_glimmer_cape_fade=true,
+ modifier_item_solar_crest_armor_addition=true,
+ modifier_item_lotus_orb_active=true,
+ modifier_item_pavise_shield=true,
+ modifier_item_medallion_of_courage_armor_addition=true,
+ modifier_abaddon_aphotic_shield=true,
 }
 function IoR7.classifyModifier(modName, duration, opts)
  if type(modName) ~= "string" or modName == "" then return false, "invalid_name" end
@@ -121,11 +122,21 @@ function IoR7.classifyModifier(modName, duration, opts)
  if dur <= 0 then return false, "non_positive_duration" end
  if opts then
   if opts.isAura or opts.is_aura or opts.isAoeSecondary or opts.is_aoe_secondary then return false, "aura_or_aoe" end
+  if TARGET_BUFFS[modName] then
+   if opts.primary and opts.sameTeam then return true,"positive_single_target" end
+   return false,"unconfirmed_target"
+  end
+  if opts.primary and opts.sameTeam and (opts.isBuff or opts.isDebuff~=true)
+     and not PROHIBITED_EMPATHY_MODS[modName] and not modName:find("^modifier_item_")
+     and not modName:find("^modifier_wc_") and not modName:find("^modifier_winter_")
+     and not modName:find("^modifier_wisp_") and not modName:find("_aura") then
+   return true,"positive_single_target"
+  end
   if opts.isBuff == true or opts.is_buff == true then return false, "positive_buff" end
   if opts.isDebuff == false or opts.is_debuff == false then return false, "not_debuff" end
   if opts.isSelf then return false, "self_cast" end
  end
- if PROHIBITED_EMPATHY_MODS[modName] then return false, "prohibited_modifier" end
+ if TARGET_BUFFS[modName] or PROHIBITED_EMPATHY_MODS[modName] then return false, "prohibited_modifier" end
  if modName:find("^modifier_item_") and not NEGATIVE_EMPATHY_ITEM_MODS[modName] then
   return false, "non_negative_item"
  end
