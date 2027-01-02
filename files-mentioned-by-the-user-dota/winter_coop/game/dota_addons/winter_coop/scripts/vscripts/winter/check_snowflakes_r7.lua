@@ -1161,6 +1161,12 @@ local function runWave2CTests(ctx)
      [11] = makeItemHandle("item_aghanims_shard"),
     },
    })
+   for idx,hero in ipairs({activeSven,stashedOnly}) do
+    hero._ent=2100+idx
+    hero._spells={sven_storm_bolt={GetLevel=function() return 1 end}}
+    function hero:entindex() return self._ent end
+    function hero:FindAbilityByName(name) return self._spells[name] end
+   end
    activeSven.GetBaseAttackTime = function() return 1.7 end
    Gifts.mods = {
     [0] = { h = activeSven, kind = "sven", on = { 0, 0, 0, 0 }, stance = 1, power = false, temp = {}, perm = 0, limit = 4, SendBuffRefreshToClients = function() end },
@@ -1176,10 +1182,12 @@ local function runWave2CTests(ctx)
    rawset(_G, "PlayerResource", { GetPlayer = function() return {} end })
    rawset(_G, "CustomGameEventManager", { Send_ServerToPlayer = function(_, _, ev, data) if ev == "winter_gifts" then sentGiftsEvent = data end end })
    Gifts.sync(0, Gifts.mods[0])
+   assert(not Gifts.mods[0].packError, Gifts.mods[0].packError)
    assert(sentGiftsEvent and sentGiftsEvent.scepter == 1 and sentGiftsEvent.shard == 1,
     "Gifts.sync must report scepter=1 and shard=1 for active Scepter/consumed Shard")
    sentGiftsEvent = nil
    Gifts.sync(1, Gifts.mods[1])
+   assert(not Gifts.mods[1].packError, Gifts.mods[1].packError)
    assert(sentGiftsEvent and sentGiftsEvent.scepter == 0 and sentGiftsEvent.shard == 0,
     "Gifts.sync must NOT report backpack/stashed Scepter/Shard as active")
    rawset(_G, "PlayerResource", savedPR)
