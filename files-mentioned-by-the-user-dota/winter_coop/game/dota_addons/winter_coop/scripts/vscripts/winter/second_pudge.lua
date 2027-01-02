@@ -201,6 +201,11 @@ function wc_reverse_hook:OnSpellStart()
  pm:SetParticleControl(chain,3,Vector(60,0,0))
  pm:SetParticleControl(chain,7,Vector(1,0,0))
  local tip=start
+ local travelled,route,tail=0,nil,nil
+ local function joinChain()
+  if tail then X.cut(tail) tail=nil end
+  route=nil
+ end
  local target,lock,back
  local last=X.now()
  h:EmitSound("Hero_Pudge.AttackHookExtend")
@@ -211,17 +216,31 @@ function wc_reverse_hook:OnSpellStart()
   if target then
    if h:HasModifier("modifier_stunned") or not X.live(target) or target.wcInside or not X.valid(lock) or h:IsCurrentlyHorizontalMotionControlled() or h:IsCurrentlyVerticalMotionControlled() or t>back then return end
    tip=target:GetAbsOrigin()
-   local delta=tip-p delta.z=0
+   if route then
+    if not route.pair.active then return end
+    local io=require("winter.io_r7")
+    local key=h:entindex()
+    local tp,dest=io.stepUnitPortalCheck(route.pair,key,p,false)
+    if tp then
+     FindClearSpaceForUnit(h,Vector(dest.x,dest.y,dest.z),true)
+     p=h:GetAbsOrigin()
+     joinChain()
+    elseif (p-route.dest):Length2D()<=io.CFG.portalExitLockoutRadius then
+     joinChain()
+    end
+   end
+   local delta=(route and route.entry or tip)-p delta.z=0
    local dist=delta:Length2D()
-   if dist>C.stop then
+   local stop=route and 0 or C.stop
+   if dist>stop then
     dir=delta:Normalized()
-    local step=math.min(dist-C.stop,C.pull*dt)
+    local step=math.min(dist-stop,C.pull*dt)
     local q=X.safe(h,p,clampStepToCourt(p,p+dir*step,h))
     local navOk=not GridNav or ((not GridNav.IsTraversable or GridNav:IsTraversable(q)) and (not GridNav.IsBlocked or not GridNav:IsBlocked(q)))
     if not navOk or (step>1 and (q-p):Length2D()<1) then X.log("HOOK_BLOCK",h,target,p) return end
     h:SetAbsOrigin(q) h:SetForwardVector(dir)
    end
-   if (tip-h:GetAbsOrigin()):Length2D()<=C.stop+8 then
+   if not route and (tip-h:GetAbsOrigin()):Length2D()<=C.stop+8 then
     X.pop("hookhit",nil,nil,target) h:EmitSound("Hero_Pudge.Hook.Landed")
     X.log("HOOK_IMPACT",h,target,h:GetAbsOrigin())
     for _,v in ipairs(X.all(h,tip,C.impact,true)) do
@@ -236,12 +255,22 @@ function wc_reverse_hook:OnSpellStart()
     return
    end
   elseif back then
-   local d=p-tip
-   if d:Length2D()<=dt*speed+5 then return end
-   tip=tip+d:Normalized()*speed*dt
+   local d=(route and route.dest or p)-tip
+   if d:Length2D()<=dt*speed+5 then
+    if not route then return end
+    tip=route.at
+    joinChain()
+   else tip=tip+d:Normalized()*speed*dt end
   else
    local prev=tip
-   tip=start+dir*math.min(limit,(tip-start):Length2D()+speed*dt)
+   local step=math.min(limit-travelled,speed*dt)
+   tip=prev+dir*step
+   local cross=not route and require("winter.io_r7").crossing(prev,tip)
+   if cross then
+    tip=cross.at
+    step=step*cross.t
+   end
+   travelled=travelled+step
    for _,v in ipairs(FindUnitsInLine(h:GetTeamNumber(),prev,tip,nil,width,DOTA_UNIT_TARGET_TEAM_BOTH,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,0)) do
     if v~=h and (v.winterFoe or v:IsRealHero()) and not v.wcInside then
      target=v tip=v:GetAbsOrigin()
@@ -254,11 +283,21 @@ function wc_reverse_hook:OnSpellStart()
      break
     end
    end
-   if not target and (tip-start):Length2D()>=limit-1 then back=true end
+   if not target and cross then
+    route=cross
+    tip=cross.dest
+    tail=X.particle("hook",tip+Vector(0,0,90))
+    pm:SetParticleControl(tail,2,Vector(speed,limit,width))
+    pm:SetParticleControl(tail,3,Vector(60,0,0))
+    pm:SetParticleControl(tail,7,Vector(1,0,0))
+   end
+   if not target and travelled>=limit-1 then back=true end
   end
-  pm:SetParticleControl(chain,1,tip+Vector(0,0,90))
+  if tail then pm:SetParticleControl(chain,1,route.at+Vector(0,0,90)) end
+  pm:SetParticleControl(tail or chain,1,tip+Vector(0,0,90))
   return .02
  end,function()
+  joinChain()
   X.cut(chain)
   if lock then X.release(h,lock) end
   if X.valid(h) then h:StopSound("Hero_Pudge.AttackHookExtend") h:StopSound("Hero_Pudge.AttackHookRetract") end

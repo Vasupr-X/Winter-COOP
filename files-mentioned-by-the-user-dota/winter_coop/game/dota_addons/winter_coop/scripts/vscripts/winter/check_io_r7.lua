@@ -443,6 +443,28 @@ local function runSuite()
 
  local IoR7 = require("winter.io_r7")
  IoR7.clearPortals()
+ do
+  local prev=ProjectileManager
+  local legs={}
+  _G.ProjectileManager={CreateLinearProjectile=function(_,opts) legs[#legs+1]=opts end}
+  local pair=IoR7.placePortalPair(999,makeVec(400,0,0),makeVec(4000,0,0),0)
+  local src={IsNull=function() return false end}
+  local function launch()
+   IoR7.linear({Source=src,Ability=src,vSpawnOrigin=makeVec(0,0,0),vVelocity=makeVec(1200,0,0),fDistance=900,ExtraData={wave=3}})
+  end
+  launch()
+  local at=makeVec(400-IoR7.CFG.portalTriggerRadius,0,0)
+  assert(#legs==1 and math.abs(legs[1].fDistance-at.x)<.001)
+  IoR7.resumeLinear(legs[1].ExtraData,at)
+  IoR7.resumeLinear(legs[1].ExtraData,at)
+  assert(#legs==2 and legs[2].vSpawnOrigin.x==4000 and legs[2].ExtraData.wave==3)
+  assert(math.abs(legs[1].fDistance+legs[2].fDistance-900)<.001)
+  launch()
+  IoR7.clearPortals(999)
+  IoR7.resumeLinear(legs[3].ExtraData,at)
+  assert(#legs==4 and math.abs(legs[4].vSpawnOrigin.x-at.x)<.001)
+  _G.ProjectileManager=prev
+ end
  require("winter.support")(R)
  local I = R.modules.wisp
  assert(I and I.filterDamage and I.filterModifierGained and I.cast and I.cleanup, "Io module hooks missing")

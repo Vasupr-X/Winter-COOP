@@ -283,4 +283,58 @@ function IoR7.stepUnitPortalCheck(pair, unitKey, unitPos, hasLatchedGreevils)
  return false, nil, nil
 end
 
+-- Sweep the actual movement segment. Never query enemies across the portal gap.
+function IoR7.crossing(a,b,used)
+ local best
+ for _,pair in pairs(IoR7.activePortals) do
+  if pair.active and not (used and used[pair]) then
+   for _,side in ipairs({"a","b"}) do
+    local entry=pair[side]
+    local exit=pair[side=="a" and "b" or "a"]
+    local hit,t,p=Spatial.segmentCircleHit(a,b,entry,IoR7.CFG.portalTriggerRadius)
+    if hit and (not best or t<best.t) then
+     best={pair=pair,entry=Vector(entry.x,entry.y,entry.z or 0),t=t,at=Vector(p.x,p.y,p.z or a.z),
+      dest=Vector(exit.x,exit.y,(exit.z or 0)+a.z-(entry.z or 0))}
+    end
+   end
+  end
+ end
+ return best
+end
+
+-- Engine linear projectile: only resume on actual end-of-leg, never on a unit hit.
+local routes,serial={},0
+function IoR7.linear(opts,used)
+ local v=opts.vVelocity
+ local first=opts.vSpawnOrigin
+ local cross=next(IoR7.activePortals) and IoR7.crossing(first,first+v:Normalized()*opts.fDistance,used)
+ if not cross or cross.t>=1 then return ProjectileManager:CreateLinearProjectile(opts) end
+ used=used or {}
+ used[cross.pair]=true
+ local leg={}
+ for k,value in pairs(opts) do leg[k]=value end
+ leg.fDistance=opts.fDistance*cross.t
+ opts.fDistance=opts.fDistance-leg.fDistance
+ opts.vSpawnOrigin=cross.dest
+ if leg.fDistance<0.01 then return IoR7.linear(opts,used) end
+ serial=serial+1
+ local id=serial
+ leg.ExtraData={wcRoute=id}
+ for k,value in pairs(opts.ExtraData or {}) do leg.ExtraData[k]=value end
+ routes[id]={opts=opts,used=used,cross=cross}
+ GameRules:GetGameModeEntity():SetContextThink("wcIoRoute"..id,function() routes[id]=nil end,leg.fDistance/v:Length2D()+1)
+ return ProjectileManager:CreateLinearProjectile(leg)
+end
+function IoR7.resumeLinear(extra,loc)
+ local id=extra and tonumber(extra.wcRoute)
+ local r=id and routes[id]
+ if not r then return end
+ routes[id]=nil
+ if not loc or Spatial.dist2D(loc,r.cross.at)>IoR7.CFG.portalTriggerRadius then return end
+ local src=r.opts.Source
+ if not src or src:IsNull() or r.opts.Ability:IsNull() then return end
+ if not r.cross.pair.active or IoR7.activePortals[r.cross.pair.ownerKey]~=r.cross.pair then r.opts.vSpawnOrigin=r.cross.at end
+ IoR7.linear(r.opts,r.used)
+end
+
 return IoR7

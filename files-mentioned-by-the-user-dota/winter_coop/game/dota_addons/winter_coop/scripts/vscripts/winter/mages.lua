@@ -218,7 +218,7 @@ local orbAb=R.skill("orb","puck_illusory_orb",function(m,a,o,h,u,p)
  s.fx=fx
  local function visual()
   return ProjectileManager:CreateLinearProjectile({Ability=a,Source=h,EffectName=X.fx.orbLinear,
-   vSpawnOrigin=s.p+Vector(0,0,90),vVelocity=s.dir*speed,fDistance=s.life*speed,
+   vSpawnOrigin=s.p+Vector(0,0,90),vVelocity=s.dir*speed,fDistance=math.max(.01,s.finish-X.now())*speed,
    fStartRadius=1,fEndRadius=1,iUnitTargetTeam=DOTA_UNIT_TARGET_TEAM_ENEMY,iUnitTargetType=DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,bProvidesVision=true,iVisionRadius=400,iVisionTeamNumber=h:GetTeamNumber(),bDeleteOnHit=false})
  end
  s.restart=function()
@@ -231,7 +231,16 @@ local orbAb=R.skill("orb","puck_illusory_orb",function(m,a,o,h,u,p)
  s.last=X.now()
  X.timer(h,0,function()
   if not X.live(h) or s.cancelled or m.orb~=s or X.now()>=s.finish or m.on[1]==0 then return end
-  local t=X.now() s.p=s.p+s.dir*speed*(t-s.last) s.last=t
+  local t=X.now()
+  local dest=s.p+s.dir*speed*(t-s.last)
+  local portal=require("winter.io_r7").crossing(s.p,dest,s.usedPairs)
+  s.last=t
+  if portal then
+   s.usedPairs=s.usedPairs or {}
+   s.usedPairs[portal.pair]=true
+   s.p=portal.dest+(dest-portal.at)
+   s.restart()
+  else s.p=dest end
   ParticleManager:SetParticleControl(fx,0,s.p+Vector(0,0,90))
   ParticleManager:SetParticleControl(fx,3,s.p+Vector(0,0,90))
   AddFOWViewer(h:GetTeamNumber(),s.p,400,.15,false)
@@ -252,7 +261,7 @@ R.skill("jaunt","puck_ethereal_jaunt",function(m,a,o,h)
  local p=h:GetAbsOrigin()
  local dest=s.p
  local nowT=X.now()
- s.p=Vector(p.x,p.y,p.z) s.dir=-s.dir s.seen={}
+ s.p=Vector(p.x,p.y,p.z) s.dir=-s.dir s.seen={} s.usedPairs=nil
  s.last=nowT
  -- R7 §17.3.12: ONLY the first swap refreshes full Orb duration; subsequent swaps preserve remaining time!
  if not s.swappedOnce then

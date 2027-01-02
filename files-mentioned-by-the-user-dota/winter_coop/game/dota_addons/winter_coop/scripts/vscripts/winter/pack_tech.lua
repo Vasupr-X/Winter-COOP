@@ -139,19 +139,29 @@ function B.tazer(a)
   local p=u:GetAbsOrigin()
   local r=B.radius(i,base)+sfStat(h,"techies_4")
   local pulseDmg=C.pulseDamage[tazerLvl]*(1+sfStat(h,"techies_7")/100)
+  u:EmitSound("Hero_Techies.ReactiveTazer.Detonate")
+  X.log("PULSE",h,u,i,p,r,X.now()-start)
+  local seen={}
+  local function burst(p,r)
   X.pop("pulse",p,r) X.ring(h,p,r,.45)
   local count=math.ceil(2*math.pi*r/180)
   for n=1,count do
    local angle=2*math.pi*n/count
    X.pop("spark",GetGroundPosition(p+Vector(math.cos(angle),math.sin(angle),0)*r,h)+Vector(0,0,35))
   end
-  u:EmitSound("Hero_Techies.ReactiveTazer.Detonate")
-  X.log("PULSE",h,u,i,p,r,X.now()-start)
   for _,v in ipairs(X.all(h,p,r)) do
-   if v.winterFoe and not v:IsMagicImmune() then
+   if not seen[v] and v.winterFoe and not v:IsMagicImmune() then
+    seen[v]=true
     if not BossImmunity.isBoss(v) then v:AddNewModifier(h,a,"modifier_disarmed",{duration=disarmDur}) end
     X.hurt(h,a,v,pulseDmg)
    end
+  end
+  end
+  burst(p,r)
+  local portals=require("winter.io_r7").getActivePortalList()
+  for _,leg in ipairs(require("winter.spatial").residualRadii(p,r,portals)) do
+   local c=leg.center
+   burst(Vector(c.x,c.y,c.z or 0),leg.radius)
   end
   if i<C.pulses then return math.max(.01,start+gap*(i+1)-X.now()) end
  end,function() X.cut(id) end)

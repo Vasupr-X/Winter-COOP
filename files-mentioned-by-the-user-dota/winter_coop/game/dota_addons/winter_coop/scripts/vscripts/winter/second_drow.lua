@@ -775,7 +775,7 @@ local function fireMultishotWave(h,ab,session,aimDir)
  for j=1,arrowCount do
   local ang=arrowCount>1 and (baseYaw-halfSpread+(j-1)*step) or baseYaw
   local dir=Vector(math.cos(ang),math.sin(ang),0)
-  ProjectileManager:CreateLinearProjectile({
+  require("winter.io_r7").linear({
    Ability=ab,
    EffectName=X.fx.msProj,
    vSpawnOrigin=computeArrowSpawnOrigin(h,dir),
@@ -1003,7 +1003,8 @@ function wc_drow_slide_multishot:OnChannelFinish(bInterrupted)
 end
 function wc_drow_slide_multishot:OnProjectileHit_ExtraData(u,p,extra)
  if not IsServer() then return true end
- if not u or (u.IsNull and u:IsNull()) then return true end
+ if not u then require("winter.io_r7").resumeLinear(extra,p) return true end
+ if u.IsNull and u:IsNull() then return true end
  local salvo=self._salvos and extra and self._salvos[extra.salvoId]
  if not salvo or salvo.epoch~=X.epoch then return true end
  local h=self:GetCaster()

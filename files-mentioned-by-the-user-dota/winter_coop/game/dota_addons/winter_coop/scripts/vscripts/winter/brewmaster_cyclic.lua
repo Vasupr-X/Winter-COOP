@@ -612,7 +612,7 @@ function wc_brew_storm_tornado:OnSpellStart()
  }
  if ProjectileManager and ProjectileManager.CreateLinearProjectile then
   for _, dir in ipairs(dirs) do
-   ProjectileManager:CreateLinearProjectile({
+   require("winter.io_r7").linear({
     Ability = self,
     EffectName = BrewCyclic.ASSETS.stormTornadoFx,
     vSpawnOrigin = Vector(origin.x, origin.y, origin.z),
@@ -632,6 +632,11 @@ function wc_brew_storm_tornado:OnSpellStart()
   end
  end
  BrewCyclic.advanceAndStartCooldown(caster, "wc_brew_storm_tornado")
+end
+
+function wc_brew_storm_tornado:OnProjectileHit_ExtraData(target,loc,extra)
+ if not target then require("winter.io_r7").resumeLinear(extra,loc) return false end
+ return self:OnProjectileHit(target,loc)
 end
 
 function wc_brew_storm_tornado:OnProjectileHit(target, loc)
