@@ -635,12 +635,30 @@ function M.run()
    toss:OnSpellStart()
    local fid = toss.serial
    toss:OnProjectileHit_ExtraData(tMain, tMain:GetAbsOrigin(), { flight = fid })
+   assert(toss.flights[fid+1].visited~=toss.flights[fid+2].visited,"Split routes need independent visit sets")
    assert(#projectiles == 3, "Already-tracked target with Gift 1 must split into 2 projectiles")
    assert(projectiles[2].opts.EffectName == "particles/units/heroes/hero_bounty_hunter/bounty_hunter_suriken_toss_bounce.vpcf")
    assert(projectiles[3].opts.EffectName == "particles/units/heroes/hero_bounty_hunter/bounty_hunter_suriken_toss_bounce.vpcf")
    assert(projectiles[2].opts.vSourceLoc == nil and projectiles[3].opts.vSourceLoc == nil)
    B.cleanup(m)
 
+   do
+    local only=makeUnit("only",makeVec(330,0,128),3,{winterFoe=true,hp=1000,maxHp=1000})
+    allUnits={bh,tMain,tB,tC}
+    m.marks[tMain]=nil
+    m.marks[tB]=now+10
+    m.marks[tC]=now+10
+    projectiles={}
+    toss:OnSpellStart()
+    toss:OnProjectileHit_ExtraData(tMain,tMain:GetAbsOrigin(),{flight=toss.serial})
+    local follow=toss.flights[toss.serial].target
+    allUnits[#allUnits+1]=only
+    m.marks[only]=now+10
+    toss:OnProjectileHit_ExtraData(follow,follow:GetAbsOrigin(),{flight=toss.serial})
+    assert(#projectiles==3,"A tracked ricochet cannot split after an unmarked direct hit")
+    B.cleanup(m)
+    allUnits={bh,tMain,tB,tC}
+   end
    -- Scepter BH impact pops X.fx.cut (not suriken_impact)
    bh._scepter = true
    bh._abilities.bounty_hunter_jinada = {

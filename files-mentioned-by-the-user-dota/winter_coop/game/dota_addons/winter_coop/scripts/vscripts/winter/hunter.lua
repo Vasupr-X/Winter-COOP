@@ -650,17 +650,16 @@ function wc_toss:OnProjectileHit_ExtraData(u,p,k)
  for _,v in ipairs(X.all(m.h,hitPos,bounceAoe)) do
   if not s.visited[v] and v.winterFoe and (m.marks[v] or -1)>X.now() and not v:IsMagicImmune() then table.insert(nextTargets,v) end
  end
- if #nextTargets>=2 and m.on[1]==1 and not s.visited.split and wasTracked then
+ -- Only the direct hit may fork. Each sibling can independently
+ -- revisit the other sibling's target, never its own previous hits.
+ if #nextTargets>=2 and not s.isBounce and m.on[1]==1 and wasTracked then
   for i=1,2 do
-   local copy={split=true} for v in pairs(s.visited) do copy[v]=true end
+   local copy={}
+   for v in pairs(s.visited) do copy[v]=true end
    fly(self,m,u,nextTargets[i],copy,true,hitPos)
   end
  elseif #nextTargets>0 then
-  local nextVis=s.visited
-  if m.on[1]==1 and not s.visited.split and wasTracked then
-   nextVis={split=true} for v in pairs(s.visited) do nextVis[v]=true end
-  end
-  fly(self,m,u,nextTargets[1],nextVis,true,hitPos)
+  fly(self,m,u,nextTargets[1],s.visited,true,hitPos)
  end
  return true
 end
