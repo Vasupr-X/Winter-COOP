@@ -889,14 +889,6 @@ function Activate()
         local b=sfStat(atk,"earth_spirit_9")
         if b>0 then ft.damage=ft.damage+b end
        end
-      elseif infName=="brewmaster_cinder_brew" then
-       local b=sfStat(atk,"brewmaster_5")
-       if b>0 then
-        -- UNVERIFIED_L3: confirm brewmaster_cinder_brew duration & tick interval in live Dota 2.
-        local dur=(inf.GetSpecialValueFor and tonumber(inf:GetSpecialValueFor("duration"))) or 0
-        if dur<=0 then dur=3.0 end
-        ft.damage=ft.damage+b*(1.0/dur)
-       end
       elseif infName=="drow_ranger_marksmanship" then
        -- UNVERIFIED_L3: confirm Marksmanship proc sets entindex_inflictor_const in SetDamageFilter.
        local b=sfStat(atk,"drow_ranger_11")

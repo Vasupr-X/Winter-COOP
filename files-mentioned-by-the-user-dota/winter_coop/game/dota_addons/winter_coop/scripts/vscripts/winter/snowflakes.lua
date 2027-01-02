@@ -343,13 +343,8 @@ Snowflakes.R7_EXCLUDED = {
  sf_wisp_10 = true,
  -- Pudge R7 §17.3.3 / §17.6: cancelled Flesh Heap kill-stack accumulation (pending spec)
  sf_pudge_17 = true,
- -- Brewmaster R7 §17.3.16 / §17.6: cancelled leap Q, legacy R Primal Split, and E drunk-attack rebind pending
+ -- R8: leap cancelled, Split bonuses for native R only.
  sf_brewmaster_4 = true,
- sf_brewmaster_11 = true,
- sf_brewmaster_12 = true,
- sf_brewmaster_13 = true,
- sf_brewmaster_14 = true,
- sf_brewmaster_15 = true,
  -- Techies R7 §17.3.15 / §17.6: unimplemented M.A.D. / barrel snowflakes excluded until reworked
  sf_techies_14 = true,
  sf_techies_15 = true,

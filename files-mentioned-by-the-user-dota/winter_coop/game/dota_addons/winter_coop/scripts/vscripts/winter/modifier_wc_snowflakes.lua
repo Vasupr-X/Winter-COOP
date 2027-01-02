@@ -25,6 +25,9 @@ local FIELDS = {
 
 -- Only values not already added by gift handlers. Use raw values to avoid recursion.
 local specials = {
+ brewmaster_cinder_brew={total_ignite_damage="brewmaster_5"},
+ brewmaster_drunken_brawler={crit_multiplier="brewmaster_9",magic_resist="brewmaster_9",bonus_armor="brewmaster_9",dodge_chance="brewmaster_9",bonus_move_speed="brewmaster_9",attack_speed="brewmaster_9",brewed_up_duration="brewmaster_10"},
+ brewmaster_primal_split={bonus_brewling_hp="brewmaster_12",bonus_damage="brewmaster_13",duration="brewmaster_14",AbilityCooldown="brewmaster_15"},
  faceless_void_time_walk = {range="faceless_void_1", backtrack_duration="faceless_void_2"},
  faceless_void_time_lock = {chance_pct="faceless_void_8", duration="faceless_void_10", duration_creep="faceless_void_10"},
  faceless_void_chronosphere = {radius="faceless_void_11"},
@@ -82,6 +85,10 @@ function modifier_wc_snowflakes:GetModifierOverrideAbilitySpecialValue(e)
   local key=e.ability_special_value
   if key=="damage_reduction" or key=="damage_absorb_pct" then return math.min(100,value) end
   return value
+ end
+ if field=="brewmaster_9" then
+  local neutral=e.ability_special_value=="crit_multiplier" and 100 or 0
+  return base+(base-neutral)*delta/100
  end
  if relative[field] then return base*(1+delta/100) end
  if field=="templar_assassin_6" then return base-delta end

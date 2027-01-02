@@ -769,9 +769,14 @@ local function runSuite()
  -- 11. Snowflakes R7 exclusion checks
  do
   local Snowflakes = require("winter.snowflakes")
-  for _, id in ipairs({ "sf_brewmaster_4", "sf_brewmaster_11", "sf_brewmaster_12", "sf_brewmaster_13", "sf_brewmaster_14", "sf_brewmaster_15" }) do
+  for _, id in ipairs({ "sf_brewmaster_4" }) do
    local ok, why = Snowflakes.isCompatible(id, { hero = "brewmaster", personalGifts = { true, true, true, true } })
    assert(not ok and why == "excluded_in_r7", id .. " must be excluded in R7")
+  end
+  for i=11,15 do
+   local id="sf_brewmaster_"..i
+   assert(Snowflakes.isCompatible(id,{hero="brewmaster",personalGifts={}})==(i~=11))
+   assert(Snowflakes.isCompatible(id,{hero="brewmaster",personalGifts={[3]=1,[4]=1}})==(i==11))
   end
   local ok9WithG3, why9WithG3 = Snowflakes.isCompatible("sf_brewmaster_9", { hero = "brewmaster", personalGifts = { [3] = true } })
   assert(not ok9WithG3 and why9WithG3 == "forbidden_by_gift", "sf_brewmaster_9 must be forbidden when Gift 3 replaces Drunken Brawler stances")

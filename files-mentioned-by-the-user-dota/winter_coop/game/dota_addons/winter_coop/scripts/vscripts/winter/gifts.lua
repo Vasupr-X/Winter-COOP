@@ -166,7 +166,11 @@ function M:GetModifierTotalDamageOutgoing_Percentage(e)
   if e.record~=nil then return 0 end
   return Y.drow.bonus(self,e.target)
  end
- if self:has("brewmaster",3) and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then if self.double then return -25 end if live(self.mistake) then return -100 end return ({-50,0,50,100,10,20,-25})[self.roll or 2] end
+ if self:has("brewmaster",3) and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then
+  if not self.double and live(self.mistake) then return -100 end
+  local pct=self.double and 75 or ({50,100,150,200,110,120,75})[self.roll or 2]
+  return pct*(1+sfStat(self.h,"brewmaster_11")/100)-100
+ end
  if self.kind==J and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then
   return Z.J.bonus(self,e.target)
  end

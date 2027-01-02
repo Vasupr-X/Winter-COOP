@@ -881,7 +881,7 @@ function B.land(m,e,h,on)
  local n=e.damage or 0
  if BREW_SOUNDS[m.roll] and X.live(u) then u:EmitSound(BREW_SOUNDS[m.roll]) end
  if X.live(m.mistake) then
-  u=m.mistake n=h:GetAverageTrueAttackDamage(u)*({.5,1,1.5,2,1.1,1.2,.75})[m.roll]
+  u=m.mistake n=h:GetAverageTrueAttackDamage(u)*({.5,1,1.5,2,1.1,1.2,.75})[m.roll]*(1+sfStat(h,"brewmaster_11")/100)
   X.hurt(h,a,u,n,true)
  end
  m.mistake=nil

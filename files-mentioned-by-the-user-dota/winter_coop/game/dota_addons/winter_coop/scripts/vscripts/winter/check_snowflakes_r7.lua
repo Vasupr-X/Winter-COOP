@@ -336,6 +336,13 @@ local function runInner()
    verify("faceless_void_10",0.15,"faceless_void_time_lock","duration",0.5,0.65)
    verify("faceless_void_10",0.15,"faceless_void_time_lock","duration_creep",0.5,0.65)
    verify("faceless_void_11",50,"faceless_void_chronosphere","radius",500,550)
+   verify("brewmaster_5",45,"brewmaster_cinder_brew","total_ignite_damage",200,245)
+   verify("brewmaster_9",20,"brewmaster_drunken_brawler","crit_multiplier",180,196)
+   verify("brewmaster_10",2,"brewmaster_drunken_brawler","brewed_up_duration",5,7)
+   verify("brewmaster_12",400,"brewmaster_primal_split","bonus_brewling_hp",0,400)
+   verify("brewmaster_13",25,"brewmaster_primal_split","bonus_damage",0,25)
+   verify("brewmaster_14",4,"brewmaster_primal_split","duration",24,28)
+   verify("brewmaster_15",-10,"brewmaster_primal_split","AbilityCooldown",120,110)
    verify("sven_7",50,"sven_great_cleave","cleave_distance",600,650)
    verify("templar_assassin_11",40,"templar_assassin_psionic_trap","trap_bonus_damage",200,240)
    verify("templar_assassin_6",1.5,"templar_assassin_meld","bonus_armor",-4,-5.5)
@@ -885,7 +892,6 @@ local function runInner()
   local requiredExcluded = {
    "sf_pudge_17",
    "sf_brewmaster_4",
-   "sf_brewmaster_12",
    "sf_faceless_void_5",
    "sf_faceless_void_7",
    "sf_wisp_10",
