@@ -183,14 +183,16 @@ local function runInner()
   local okBat, whyBat = Snowflakes.isCompatible("sf_batrider_11", { hero = "batrider", personalGifts = { [3] = true } })
   assert(not okBat and whyBat == "forbidden_by_gift", "sf_batrider_11 must be forbidden with Gift 3")
 
-  -- Techies M.A.D./barrel exclusions & Sven innate Gift 4 gate
-  for _, tId in ipairs({ "sf_techies_14", "sf_techies_15" }) do
-   assert(Snowflakes.isExcludedInR7(tId), tId .. " must be in R7_EXCLUDED")
-   local okT, whyT = Snowflakes.isCompatible(tId, { hero = "techies" })
-   assert(not okT and whyT == "excluded_in_r7", tId .. " must return excluded_in_r7")
-   assert(Snowflakes.createInstance(tId, "common") == nil, tId .. " createInstance must return nil")
-   local stBad, stBadWhy = Snowflakes.addToStash(0, { kind = "snowflake", flakeId = tId, rarity = "common" })
-   assert(stBad == nil and stBadWhy == "excluded_in_r7", tId .. " addToStash must reject excluded snowflake")
+  -- Both innate bonuses stay available with or without Mine Pinball.
+  for _,id in ipairs({"sf_techies_14","sf_techies_15"}) do
+   for _,g4 in ipairs({0,1}) do
+    local ctx={hero="techies",personalGifts={[4]=g4}}
+    assert(Snowflakes.isCompatible(id,ctx) and poolHas(Snowflakes.getEligiblePool(ctx),id))
+   end
+   for i,rarity in ipairs(Data.RARITIES) do
+    local f=Snowflakes.createInstance(id,rarity.id)
+    assert(f and math.abs(f.value-(id=="sf_techies_14" and i/100 or i+1))<1e-6)
+   end
   end
   assert(Data.PERSONAL_BY_ID["sf_sven_16"].requiresGift == 4, "sf_sven_16 must require Gift 4")
   assert(not Snowflakes.isCompatible("sf_sven_16", { hero = "sven", personalGifts = {} }))
@@ -352,6 +354,8 @@ local function runInner()
    verify("wisp_2",75,"wisp_tether","radius",1000,1075)
    verify("wisp_3",2,"wisp_tether","movespeed",12,14)
    verify("wisp_5",25,"wisp_spirits","hero_hit_radius",110,135)
+   verify("techies_14",0.04,"techies_mutually_assured_destruction","bonus_mana_as_mana_regen",0.1,0.14)
+   verify("techies_15",5,"techies_mutually_assured_destruction","max_mana_pct_as_damage",45,50)
    verify("sven_7",50,"sven_great_cleave","cleave_distance",600,650)
    verify("templar_assassin_11",40,"templar_assassin_psionic_trap","trap_bonus_damage",200,240)
    verify("templar_assassin_6",1.5,"templar_assassin_meld","bonus_armor",-4,-5.5)
@@ -904,7 +908,6 @@ local function runInner()
    "sf_faceless_void_5",
    "sf_faceless_void_7",
    "sf_wisp_10",
-   "sf_techies_14",
   }
   local excludedHeroes = {}
   local excludedSet = {}

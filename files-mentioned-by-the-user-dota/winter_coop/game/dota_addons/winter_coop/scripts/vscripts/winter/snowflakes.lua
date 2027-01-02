@@ -345,9 +345,6 @@ Snowflakes.R7_EXCLUDED = {
  sf_pudge_17 = true,
  -- R8: leap cancelled, Split bonuses for native R only.
  sf_brewmaster_4 = true,
- -- Techies R7 §17.3.15 / §17.6: unimplemented M.A.D. / barrel snowflakes excluded until reworked
- sf_techies_14 = true,
- sf_techies_15 = true,
 }
 
 function Snowflakes.isExcludedInR7(flakeId)

@@ -99,7 +99,6 @@ local function run()
   { id = "sf_faceless_void_15", hero = "faceless_void" },
   { id = "sf_pudge_17", hero = "pudge" },
   { id = "sf_brewmaster_4", hero = "brewmaster" },
-  { id = "sf_techies_14", hero = "techies" },
  }) do
   local okEx, whyEx = Snowflakes.isCompatible(realId.id, { hero = realId.hero, personalGifts = gifts })
   assert(not okEx and whyEx == "excluded_in_r7", realId.id .. " must be excluded in R7")

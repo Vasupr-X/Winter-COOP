@@ -25,6 +25,7 @@ local FIELDS = {
 
 -- Only values not already added by gift handlers. Use raw values to avoid recursion.
 local specials = {
+ techies_mutually_assured_destruction={bonus_mana_as_mana_regen="techies_14",max_mana_pct_as_damage="techies_15"},
  earth_spirit_boulder_smash={rock_distance="earth_spirit_2",move_slow="earth_spirit_3"},
  earth_spirit_rolling_boulder={damage_str="earth_spirit_5",distance="earth_spirit_7"},
  earth_spirit_magnetize={cast_radius="earth_spirit_14"},
