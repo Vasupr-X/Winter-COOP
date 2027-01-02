@@ -25,6 +25,13 @@ local FIELDS = {
 
 -- Only values not already added by gift handlers. Use raw values to avoid recursion.
 local specials = {
+ primal_beast_uproar={roared_bonus_armor="primal_beast_11"},
+ pudge_flesh_heap={damage_block="pudge_8"},
+ pudge_dismember={strength_damage="pudge_12"},
+ lycan_howl={armor="lycan_4",attack_damage_reduction="lycan_5"},
+ lycan_shapeshift={crit_multiplier="lycan_10"},
+ lich_frost_nova={radius="lich_2"},
+ chen_penitence={bonus_attack_speed="chen_2"},
  techies_mutually_assured_destruction={bonus_mana_as_mana_regen="techies_14",max_mana_pct_as_damage="techies_15"},
  earth_spirit_boulder_smash={rock_distance="earth_spirit_2",move_slow="earth_spirit_3"},
  earth_spirit_rolling_boulder={damage_str="earth_spirit_5",distance="earth_spirit_7"},
@@ -86,6 +93,7 @@ function modifier_wc_snowflakes:GetModifierOverrideAbilitySpecialValue(e)
  if not field then return 0 end
  local base=e.ability:GetLevelSpecialValueNoOverride(e.ability_special_value,e.ability_special_level or 0) or 0
  local delta=self[field]
+ if field=="pudge_12" then return base+delta/100 end
  if field=="templar_assassin_4" then
   local value=base*(1+delta/100)
   local key=e.ability_special_value

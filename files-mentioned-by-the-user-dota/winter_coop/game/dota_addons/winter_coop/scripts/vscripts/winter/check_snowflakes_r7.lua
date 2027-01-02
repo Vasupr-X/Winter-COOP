@@ -356,6 +356,14 @@ local function runInner()
    verify("wisp_5",25,"wisp_spirits","hero_hit_radius",110,135)
    verify("techies_14",0.04,"techies_mutually_assured_destruction","bonus_mana_as_mana_regen",0.1,0.14)
    verify("techies_15",5,"techies_mutually_assured_destruction","max_mana_pct_as_damage",45,50)
+   verify("primal_beast_11",0.75,"primal_beast_uproar","roared_bonus_armor",3,3.75)
+   verify("pudge_8",7.5,"pudge_flesh_heap","damage_block",14,21.5)
+   verify("pudge_12",10,"pudge_dismember","strength_damage",0.5,0.6)
+   verify("lycan_4",1.5,"lycan_howl","armor",4,5.5)
+   verify("lycan_5",5,"lycan_howl","attack_damage_reduction",25,30)
+   verify("lycan_10",15,"lycan_shapeshift","crit_multiplier",160,175)
+   verify("lich_2",50,"lich_frost_nova","radius",200,250)
+   verify("chen_2",15,"chen_penitence","bonus_attack_speed",40,55)
    verify("sven_7",50,"sven_great_cleave","cleave_distance",600,650)
    verify("templar_assassin_11",40,"templar_assassin_psionic_trap","trap_bonus_damage",200,240)
    verify("templar_assassin_6",1.5,"templar_assassin_meld","bonus_armor",-4,-5.5)
@@ -363,6 +371,25 @@ local function runInner()
    verify("techies_13",-4,"techies_land_mines","AbilityChargeRestoreTime",3,0)
    verify("drow_ranger_7",15,"drow_ranger_multishot","arrow_damage_pct",80,95)
    verify("juggernaut_8",10,"juggernaut_blade_dance","blade_dance_crit_mult",180,190)
+  end
+
+  do
+   -- Test real socket aggregation, server + Client VM updates and removal.
+   local params={ability_special_level=1,ability_special_value="bonus_attack_speed",ability={
+    GetAbilityName=function() return "chen_penitence" end,
+    GetLevelSpecialValueNoOverride=function() return 40 end}}
+   for _,rarity in ipairs({"common","rare","epic","legendary"}) do
+    local gem=Snowflakes.createInstance("sf_chen_2",rarity)
+    mItem.sockets[2]=gem
+    Snowflakes.applyToHero(0,mHero)
+    clientMod:HandleCustomTransmitterData(mod:AddCustomTransmitterData())
+    assert(mod:GetModifierOverrideAbilitySpecialValue(params)==40+gem.value)
+    assert(clientMod:GetModifierOverrideAbilitySpecialValue(params)==40+gem.value)
+   end
+   mItem.sockets[2]=nil
+   Snowflakes.applyToHero(0,mHero)
+   clientMod:HandleCustomTransmitterData(mod:AddCustomTransmitterData())
+   assert(mod:GetModifierOverrideAbilitySpecial(params)==0 and clientMod:GetModifierOverrideAbilitySpecial(params)==0)
   end
 
   -- resetPlayer cleanly removes modifier and clears stash/items
