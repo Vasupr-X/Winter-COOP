@@ -165,6 +165,8 @@ function R.intercept(k)
  local visual=attack and src:GetRangedProjectileName() or X.fx.magnetBolt
  if not visual or visual=="" then visual=X.fx.arrow9 end
  local isPush=field.friend==true
+ -- At point blank range a missile must still leave its sender before returning.
+ local turnRadius=isPush and math.min(field.r,path:Length2D()/2) or field.r
  local id=ParticleManager:CreateParticle(visual,PATTACH_WORLDORIGIN,nil)
  local tracer=X.particle(isPush and "pen7" or "mark8",p)
  local initGoal=dst:GetAbsOrigin()+Vector(0,0,80)
@@ -182,7 +184,16 @@ function R.intercept(k)
  X.timer(field.h,0,function()
   if not X.live(target) then return end
   local t=X.now() local dt=math.min(.05,math.max(.005,t-last)) local step=dt*speed last=t
-  if not turned and X.live(magnet) and magnets[magnet]==field and field.untilTime>=t and (magnet:GetAbsOrigin()-p):Length2D()<=field.r+step then
+  -- Sweep the actual step. A radius enlarged by speed*dt incorrectly
+  -- captured tangential near misses and turned shots before field entry.
+  local travel=flat(target:GetAbsOrigin()-p)
+  local length=travel:Length2D()
+  if length>step then travel=travel*(step/length) end
+  if not turned and X.live(magnet) and magnets[magnet]==field and field.untilTime>=t then
+   local delta=flat(magnet:GetAbsOrigin()-p)
+   local f=math.max(0,math.min(1,delta:Dot(travel)/math.max(.0001,travel:Dot(travel))))
+   if (delta-travel*f):Length2D()<=turnRadius then
+    p=p+travel*f
    turned=true target=isPush and src or magnet
    if not X.live(target) then return end
    if isPush then
@@ -197,6 +208,11 @@ function R.intercept(k)
     beamFx=R.line("gripPull",p,target:GetAbsOrigin()+Vector(0,0,80))
    end
    X.log("REDIRECT",src,target,attack,isPush and "push" or "pull")
+   -- Keep the turning point for a tick before starting the return leg.
+   ParticleManager:SetParticleControl(id,0,p)
+   ParticleManager:SetParticleControl(tracer,0,p)
+   return .02
+   end
   end
   local q=target:GetAbsOrigin()+Vector(0,0,80)
   local d=q-p local dist=d:Length() local dir=dist>0.01 and (d/dist) or initDir

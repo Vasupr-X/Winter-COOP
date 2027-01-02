@@ -679,6 +679,41 @@ local function runSuite()
    move_speed = 777,
   }) == true, "Unmagnetized far ally projectile must pass through untouched")
 
+  do
+   local function fire(sender,dest,expected)
+    local x=Roster.X
+    local timer,cp=x.timer,ParticleManager.SetParticleControl
+    local tick,done,shot,positions=nil,nil,createdFx+1,{}
+    x.timer=function(_,delay,fn,cleanup)
+     if delay==0 then tick,done=fn,cleanup end
+    end
+    ParticleManager.SetParticleControl=function(_,id,index,pos)
+     if id==shot and index==0 then positions[#positions+1]=pos.x end
+    end
+    local hp,protected=expected:GetHealth(),dest:GetHealth()
+    local accepted=dispatchProj({entindex_source_const=sender:entindex(),entindex_target_const=dest:entindex(),is_attack=1,move_speed=900})
+    x.timer=timer
+    assert(not accepted and tick and expected:GetHealth()==hp,"Replacement cannot damage on launch")
+    for frame=1,150 do
+     now=now+.02
+     if not tick() then done() break end
+    end
+    ParticleManager.SetParticleControl=cp
+    assert(dest:GetHealth()==protected and expected:GetHealth()==hp-100,"One hit on redirected target only")
+    if sender==expected then
+     local closest=math.min(unpack(positions))
+     assert(closest<positions[1] and positions[#positions]>closest,"Both legs must be visible")
+    end
+   end
+   fire(foe,esHero,foe)
+   local marked=makeUnit("marked",makeVec(600,180,0),{team=3,winterFoe=true})
+   local dest=makeUnit("far_target",makeVec(1200,0,0),{team=3,winterFoe=true})
+   ally._ranged=true
+   gripCast.GetCursorTarget=function() return marked end
+   gripCast:OnSpellStart()
+   fire(ally,dest,marked)
+  end
+
   -- (k) SetModifierGainedFilter must NOT redundantly attach modifier_wc_frost_arrow_slow_bonus
   assert(#modFilters == 1, "Expected SetModifierGainedFilter registered")
   sfValues = { drow_ranger_2 = 10 }
