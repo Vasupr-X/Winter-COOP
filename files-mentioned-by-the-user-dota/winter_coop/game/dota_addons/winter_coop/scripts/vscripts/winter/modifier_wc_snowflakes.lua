@@ -25,6 +25,7 @@ local FIELDS = {
 
 -- Only values not already added by gift handlers. Use raw values to avoid recursion.
 local specials = {
+ techies_reactive_tazer={bonus_ms="techies_5"},
  primal_beast_uproar={roared_bonus_armor="primal_beast_11"},
  pudge_flesh_heap={damage_block="pudge_8"},
  pudge_dismember={strength_damage="pudge_12"},

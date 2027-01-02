@@ -75,6 +75,8 @@ local function runSuite()
   function mod:GetParent() return self._parent end
   function mod:GetCaster() return self._caster end
   function mod:GetAbility() return self._ability end
+  function mod:GetRemainingTime() return self._duration end
+  function mod:SetDuration(d) self._duration=d end
   function mod:GetStackCount() return self._stacks end
   function mod:SetStackCount(n) self._stacks = n end
   function mod:Destroy()
@@ -686,6 +688,19 @@ local function runSuite()
   assert(charge:GetModifierMoveSpeedBonus_Percentage() == 12, "Tether MS must equal wisp_tether movespeed (12) when linked")
   castAs(spells.link, h, a2)
   castAs(spells.link, h, a3)
+  do
+   local ab=h:FindAbilityByName("wisp_overcharge")
+   h:AddNewModifier(h,ab,"modifier_wisp_overcharge",{duration=6})
+   local other=a3:AddNewModifier(a4,ab,"modifier_wisp_overcharge",{duration=9})
+   I.cast(m,{unit=h,ability=ab},h,m.on)
+   stepTimers(now+0.02)
+   for _,v in ipairs({a1,a2}) do
+    local buff=v:FindModifierByName("modifier_wisp_overcharge")
+    assert(buff and buff:GetCaster()==h and buff:GetAbility()==ab and buff:GetRemainingTime()==6)
+   end
+   assert(a3:FindModifierByName("modifier_wisp_overcharge")==other and other:GetRemainingTime()==9)
+   assert(not a4:HasModifier("modifier_wisp_overcharge"))
+  end
   assert(spells.link:CastFilterResultTarget(a4) == UF_FAIL_CUSTOM, "wc_link must reject 4th ally when at 3/3")
   assert(spells.link:CastFilterResultTarget(a1) == UF_SUCCESS, "wc_link must still allow toggling off linked ally at 3/3")
 

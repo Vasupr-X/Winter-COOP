@@ -1645,23 +1645,32 @@ function I.cast(m,e,h,on)
   local asBonus=sfStat(h,"wisp_7")
   local ampBonus=sfStat(h,"wisp_8")
   local durBonus=sfStat(h,"wisp_9")
-  if asBonus>0 or ampBonus>0 or durBonus~=0 then
+  local multi=on and on[1]==1
+  if multi or asBonus>0 or ampBonus>0 or durBonus~=0 then
    local ab=e.ability
+   local targets={h}
+   for _,ally in ipairs(getActiveLinks(m,h)) do
+    if ally~=h and ally:GetTeamNumber()==h:GetTeamNumber() then targets[#targets+1]=ally end
+   end
    X.timer(h,0.01,function()
-    if not X.live(h) then return end
-    local srcAb=X.valid(ab) and ab or nil
-    local baseDur=(srcAb and R.val(srcAb,"duration",7)) or 7
-    local targets={h}
-    local seen={[h]=true}
-    for _,ally in ipairs(getActiveLinks(m,h)) do
-     if not seen[ally] and X.live(ally) and not ally.wcGone then
-      seen[ally]=true
-      targets[#targets+1]=ally
-     end
-    end
+    if not X.live(h) or not X.valid(ab) then return end
+    local srcAb=ab
+    local source=h:FindModifierByName("modifier_wisp_overcharge")
+    local baseDur=(source and source.GetRemainingTime and source:GetRemainingTime()) or R.val(ab,"duration",7)
+    if baseDur<=0 then return end
     for _,u in ipairs(targets) do
-     local ocMod=u.FindModifierByName and u:FindModifierByName("modifier_wisp_overcharge")
-     if ocMod then
+     local eligible=X.live(u) and not u.wcGone and u:GetTeamNumber()==h:GetTeamNumber()
+     local ocMod=eligible and u:FindModifierByName("modifier_wisp_overcharge")
+     -- The custom links do not trigger Valve's native Tether propagation.
+     -- Keep the actual Overcharge modifier, including across both portal legs.
+     if eligible and u~=h and multi and X.valid(source) and m.links and m.links[u] and m.on[1]==1 then
+      if not ocMod then
+       ocMod=u:AddNewModifier(h,ab,"modifier_wisp_overcharge",{duration=baseDur})
+      elseif ocMod:GetCaster()==h and ocMod.SetDuration then
+       ocMod:SetDuration(baseDur,true)
+      end
+     end
+     if ocMod and (not ocMod.GetCaster or ocMod:GetCaster()==h) then
       local rem=(ocMod.GetRemainingTime and tonumber(ocMod:GetRemainingTime())) or baseDur
       local finalDur=rem
       if durBonus~=0 and rem>0 then
